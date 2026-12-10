@@ -563,6 +563,9 @@ bool DivCSPlayer::tick() {
           case DIV_CMD_KLATTSCH_FORMANT:
           case DIV_CMD_KLATTSCH_AMP:
           case DIV_CMD_TEST_REG:
+          case DIV_CMD_VCSS_TIMBRE_REG:
+          case DIV_CMD_VCSS_GLOBAL_REG:
+          case DIV_CMD_VCSS_VOICE_PARAM:
             arg0=(unsigned char)stream.readC();
             arg1=(unsigned char)stream.readC();
             break;

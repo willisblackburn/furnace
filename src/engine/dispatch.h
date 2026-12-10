@@ -352,6 +352,10 @@ enum DivDispatchCmds {
 
   DIV_CMD_TEST_REG, // (register, value)
 
+  DIV_CMD_VCSS_TIMBRE_REG, // (timbre offset 0-31, byte value)
+  DIV_CMD_VCSS_GLOBAL_REG, // (global addr 0x00-0x0D, byte value)
+  DIV_CMD_VCSS_VOICE_PARAM, // (param id: 0=vel, 1=porta, 2=voiceMod, 3=timbreSlot, 4=legato; value)
+
   DIV_CMD_MAX
 };
 

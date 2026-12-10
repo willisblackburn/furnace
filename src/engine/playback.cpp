@@ -341,7 +341,11 @@ const char* cmdName[]={
   "KLATTSCH_BW_SCALE",
   "KLATTSCH_FORMANT_SHIFT",
 
-  "TEST_REG"
+  "TEST_REG",
+
+  "VCSS_TIMBRE_REG",
+  "VCSS_GLOBAL_REG",
+  "VCSS_VOICE_PARAM"
 };
 
 // fail build if you forgot to update the array

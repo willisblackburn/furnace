@@ -2352,12 +2352,12 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
     }
   }
 
-  if (featureFM || featureS3 || !fui) {
+  if (featureFM || featureS3 || featureVC || !fui) {
     // check FM macros
     int opCount=4;
     bool storeExtendedAsWell=true;
     if (fui) {
-      if (type==DIV_INS_OPLL) {
+      if (type==DIV_INS_OPLL || type==DIV_INS_VCSS) {
         opCount=2;
       } else if (type==DIV_INS_OPL) {
         opCount=(fm.ops==4)?4:2;

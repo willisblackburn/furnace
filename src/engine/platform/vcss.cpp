@@ -41,15 +41,46 @@ const char* regCheatSheetVCSS[]={
   "LFO2Wave", "0B",
   "LFO2RateL", "0C",
   "LFO2RateH", "0D",
-  "VoiceN_PitchL", "40+N*8",
-  "VoiceN_PitchH", "41+N*8",
-  "VoiceN_Style", "42+N*8",
-  "VoiceN_Vel", "43+N*8",
-  "VoiceN_Left", "44+N*8",
-  "VoiceN_Right", "45+N*8",
-  "VoiceN_Status", "46+N*8",
-  "VoiceN_Mod", "47+N*8",
-  "TimbreM_Base", "80+M*20",
+  "VN_PitchL", "40+N*8",
+  "VN_PitchH", "41+N*8",
+  "VN_Style", "42+N*8",
+  "VN_Vel", "43+N*8",
+  "VN_Left", "44+N*8",
+  "VN_Right", "45+N*8",
+  "VN_Status", "46+N*8",
+  "VN_Mod", "47+N*8",
+  "TM_O1Wave", "80+M*20",
+  "TM_O1Atk", "81+M*20",
+  "TM_O1Dec", "82+M*20",
+  "TM_O1Sus", "83+M*20",
+  "TM_O1Rel", "84+M*20",
+  "TM_O1Lvl", "85+M*20",
+  "TM_O2DetL", "86+M*20",
+  "TM_O2DetH", "87+M*20",
+  "TM_O2Wave", "88+M*20",
+  "TM_O2Atk", "89+M*20",
+  "TM_O2Dec", "8A+M*20",
+  "TM_O2Sus", "8B+M*20",
+  "TM_O2Rel", "8C+M*20",
+  "TM_O2Lvl", "8D+M*20",
+  "TM_FM", "8E+M*20",
+  "TM_FB", "8F+M*20",
+  "TM_Noise", "90+M*20",
+  "TM_Ring", "91+M*20",
+  "TM_Opts", "92+M*20",
+  "TM_FltMode", "93+M*20",
+  "TM_FltCut", "94+M*20",
+  "TM_FltRes", "95+M*20",
+  "TM_FltDrv", "96+M*20",
+  "TM_EG2Dst", "97+M*20",
+  "TM_Mod1Rt", "98+M*20",
+  "TM_Mod1Dp", "99+M*20",
+  "TM_Mod2Rt", "9A+M*20",
+  "TM_Mod2Dp", "9B+M*20",
+  "TM_Mod3Rt", "9C+M*20",
+  "TM_Mod3Dp", "9D+M*20",
+  "TM_Mod4Rt", "9E+M*20",
+  "TM_Mod4Dp", "9F+M*20",
   NULL
 };
 
@@ -85,8 +116,22 @@ void DivPlatformVCSS::rWriteVoice(uint8_t voice, vcss::VoiceReg16 reg, uint16_t 
   rWrite(static_cast<uint8_t>(base+1),static_cast<uint8_t>((val>>8)&0xFF));
 }
 
-void DivPlatformVCSS::rWriteTimbre(uint8_t timbre, vcss::TimbreReg8 reg, uint8_t val) {
-  rWrite(vcss::timbre_addr(timbre,reg),val);
+void DivPlatformVCSS::writeChannelTimbreReg(int ch, uint8_t offset, uint8_t val) {
+  if (ch<0 || ch>=vcss::NUM_VOICES) return;
+  int slot=chan[ch].timbreSlot;
+  if (slot<0 || slot>=numTimbres) slot=0;
+  offset&=vcss::TIMBRE_OFFSET_MASK;
+  rWrite(vcss::timbre_addr(static_cast<uint8_t>(slot),offset),val);
+  timbreSlots[slot].bytes[offset]=val;
+  timbreSlots[slot].loaded=true;
+  timbreSlots[slot].lastUsedSeq=++timbreAllocSeq;
+}
+
+uint8_t DivPlatformVCSS::readChannelTimbreReg(int ch, uint8_t offset) const {
+  if (ch<0 || ch>=vcss::NUM_VOICES) return 0;
+  int slot=chan[ch].timbreSlot;
+  if (slot<0 || slot>=numTimbres) slot=0;
+  return timbreSlots[slot].bytes[offset&vcss::TIMBRE_OFFSET_MASK];
 }
 
 void DivPlatformVCSS::updateVoiceLevels(int ch) {
@@ -121,7 +166,9 @@ int DivPlatformVCSS::allocateTimbreSlot(int ch, const DivInstrumentVCSS& v) {
   v.packTimbre(packed);
 
   int chosen=-1;
-  if (v.timbreSlot>=0 && v.timbreSlot<numTimbres) {
+  if (chan[ch].slotOverride>=0 && chan[ch].slotOverride<numTimbres) {
+    chosen=chan[ch].slotOverride;
+  } else if (v.timbreSlot>=0 && v.timbreSlot<numTimbres) {
     chosen=v.timbreSlot;
   } else {
     // 1. Reuse an already-loaded slot with identical bytes
@@ -195,7 +242,11 @@ void DivPlatformVCSS::applyInstrument(int ch, DivInstrument* ins) {
     profile=ins->vcss;
   }
   allocateTimbreSlot(ch,profile);
-  chan[ch].velocity=(profile.velocity>0)?(profile.velocity&vcss::VOICE_VELOCITY_MASK):127;
+  if (chan[ch].velocityOverride>0) {
+    chan[ch].velocity=chan[ch].velocityOverride;
+  } else {
+    chan[ch].velocity=(profile.velocity>0)?(profile.velocity&vcss::VOICE_VELOCITY_MASK):127;
+  }
 
   if (profile.initLfo1) {
     rWriteGlobal(vcss::GLOBAL_LFO1_WAVE_ADDR,profile.lfo1Wave&vcss::LFO_WAVE_MASK);
@@ -273,6 +324,151 @@ void DivPlatformVCSS::tick(bool sysTick) {
       updateVoiceLevels(i);
     }
 
+    // Osc 1 Wave (wave) & Shape (duty)
+    if (chan[i].std.wave.had || chan[i].std.duty.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET.offset);
+      uint8_t w=chan[i].std.wave.had
+        ? static_cast<uint8_t>(CLAMP(chan[i].std.wave.val,0,3))
+        : static_cast<uint8_t>((cur>>vcss::TIMBRE_WAVE_SHIFT)&vcss::TIMBRE_WAVE_MASK);
+      uint8_t sh=chan[i].std.duty.had
+        ? static_cast<uint8_t>(CLAMP(chan[i].std.duty.val,0,15))
+        : static_cast<uint8_t>(cur&vcss::TIMBRE_SHAPE_MASK);
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET.offset,vcss::pack_wave_shape(w,sh));
+    }
+
+    // Osc 2 Wave (ex1) & Shape (ex2)
+    if (chan[i].std.ex1.had || chan[i].std.ex2.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OSC2_WAVE_SHAPE_OFFSET.offset);
+      uint8_t w=chan[i].std.ex1.had
+        ? static_cast<uint8_t>(CLAMP(chan[i].std.ex1.val,0,3))
+        : static_cast<uint8_t>((cur>>vcss::TIMBRE_WAVE_SHIFT)&vcss::TIMBRE_WAVE_MASK);
+      uint8_t sh=chan[i].std.ex2.had
+        ? static_cast<uint8_t>(CLAMP(chan[i].std.ex2.val,0,15))
+        : static_cast<uint8_t>(cur&vcss::TIMBRE_SHAPE_MASK);
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC2_WAVE_SHAPE_OFFSET.offset,vcss::pack_wave_shape(w,sh));
+    }
+
+    // Filter Cutoff (alg) & Cutoff Slide (20xx/21xx)
+    if (chan[i].std.alg.had) {
+      int cut=CLAMP(chan[i].std.alg.val,0,vcss::FILTER_CUTOFF_MAX);
+      writeChannelTimbreReg(i,vcss::TIMBRE_FILTER_CUTOFF_OFFSET.offset,static_cast<uint8_t>(cut));
+    } else if (chan[i].cutoffSlide!=0) {
+      int cut=readChannelTimbreReg(i,vcss::TIMBRE_FILTER_CUTOFF_OFFSET.offset)+chan[i].cutoffSlide;
+      cut=CLAMP(cut,0,vcss::FILTER_CUTOFF_MAX);
+      writeChannelTimbreReg(i,vcss::TIMBRE_FILTER_CUTOFF_OFFSET.offset,static_cast<uint8_t>(cut));
+    }
+
+    // Filter Resonance (ex3), Drive (ex4), Mode (ex5: 0=Bypass, 1..6=LPF..Peak)
+    if (chan[i].std.ex3.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_FILTER_RESONANCE_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.ex3.val,0,255)));
+    }
+    if (chan[i].std.ex4.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_FILTER_DRIVE_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.ex4.val,0,vcss::FILTER_DRIVE_MAX)));
+    }
+    if (chan[i].std.ex5.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_FILTER_MODE_OFFSET.offset);
+      int modeVal=CLAMP(chan[i].std.ex5.val,0,6);
+      uint8_t next=(modeVal==0)
+        ? static_cast<uint8_t>(cur&~vcss::FILTER_ENABLE_BIT)
+        : static_cast<uint8_t>((cur&vcss::FILTER_STAGE_BIT)|vcss::FILTER_ENABLE_BIT|((modeVal-1)&vcss::FILTER_TYPE_MASK));
+      writeChannelTimbreReg(i,vcss::TIMBRE_FILTER_MODE_OFFSET.offset,next);
+    }
+
+    // FM Depth (fms) & Feedback Depth (fb)
+    if (chan[i].std.fms.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_FM_DEPTH_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.fms.val,0,255)));
+    }
+    if (chan[i].std.fb.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_FEEDBACK_DEPTH_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.fb.val,0,255)));
+    }
+
+    // Noise Level (ex6) & Ring Level (ex7)
+    if (chan[i].std.ex6.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_NOISE_LEVEL_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.ex6.val,0,vcss::LEVEL_UNITY)));
+    }
+    if (chan[i].std.ex7.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_RING_LEVEL_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.ex7.val,0,vcss::LEVEL_UNITY)));
+    }
+
+    // Voice Mod (ams, per-voice $47 signed)
+    if (chan[i].std.ams.had) {
+      chan[i].voiceMod=static_cast<signed char>(CLAMP(chan[i].std.ams.val,-128,127));
+      rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_MOD_OFFSET,static_cast<uint8_t>(chan[i].voiceMod));
+    }
+
+    // Velocity macro (ex8, 1..127)
+    if (chan[i].std.ex8.had) {
+      chan[i].velocity=static_cast<unsigned char>(CLAMP(chan[i].std.ex8.val,1,127));
+      if (chan[i].active && !chan[i].pendingNoteOn) {
+        chan[i].pendingLegato=true;
+      }
+    }
+
+    // Mod Matrix Slot 1 & 2 Depth macros (ex9, ex10, signed -128..127)
+    if (chan[i].std.ex9.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_MOD1_DEPTH_OFFSET.offset,static_cast<uint8_t>(static_cast<signed char>(CLAMP(chan[i].std.ex9.val,-128,127))));
+    }
+    if (chan[i].std.ex10.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_MOD2_DEPTH_OFFSET.offset,static_cast<uint8_t>(static_cast<signed char>(CLAMP(chan[i].std.ex10.val,-128,127))));
+    }
+
+    // Per-oscillator macros via op[0] (Osc 1 / EG 1 / Mod 3) & op[1] (Osc 2 / EG 2 / Mod 4)
+    if (chan[i].std.op[0].tl.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OSC1_LEVEL_OFFSET.offset);
+      uint8_t lvl=static_cast<uint8_t>(CLAMP(chan[i].std.op[0].tl.val,0,vcss::LEVEL_UNITY));
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC1_LEVEL_OFFSET.offset,static_cast<uint8_t>((cur&~vcss::TIMBRE_LEVEL_MASK)|lvl));
+    }
+    if (chan[i].std.op[1].tl.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OSC2_LEVEL_OFFSET.offset);
+      uint8_t lvl=static_cast<uint8_t>(CLAMP(chan[i].std.op[1].tl.val,0,vcss::LEVEL_UNITY));
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC2_LEVEL_OFFSET.offset,static_cast<uint8_t>((cur&~vcss::TIMBRE_LEVEL_MASK)|lvl));
+    }
+    if (chan[i].std.op[0].ar.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC1_ATTACK_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.op[0].ar.val,0,63)));
+    }
+    if (chan[i].std.op[0].dr.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC1_DECAY_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.op[0].dr.val,0,63)));
+    }
+    if (chan[i].std.op[0].sl.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OSC1_SUSTAIN_OFFSET.offset);
+      uint8_t sus=static_cast<uint8_t>(CLAMP(chan[i].std.op[0].sl.val,0,vcss::LEVEL_UNITY));
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC1_SUSTAIN_OFFSET.offset,static_cast<uint8_t>((cur&~vcss::TIMBRE_LEVEL_MASK)|sus));
+    }
+    if (chan[i].std.op[0].rr.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC1_RELEASE_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.op[0].rr.val,0,63)));
+    }
+    if (chan[i].std.op[1].ar.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC2_ATTACK_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.op[1].ar.val,0,63)));
+    }
+    if (chan[i].std.op[1].dr.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC2_DECAY_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.op[1].dr.val,0,63)));
+    }
+    if (chan[i].std.op[1].sl.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OSC2_SUSTAIN_OFFSET.offset);
+      uint8_t sus=static_cast<uint8_t>(CLAMP(chan[i].std.op[1].sl.val,0,vcss::LEVEL_UNITY));
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC2_SUSTAIN_OFFSET.offset,static_cast<uint8_t>((cur&~vcss::TIMBRE_LEVEL_MASK)|sus));
+    }
+    if (chan[i].std.op[1].rr.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_OSC2_RELEASE_OFFSET.offset,static_cast<uint8_t>(CLAMP(chan[i].std.op[1].rr.val,0,63)));
+    }
+    if (chan[i].std.op[1].mult.had) {
+      uint8_t cur=readChannelTimbreReg(i,vcss::TIMBRE_OPTIONS_OFFSET.offset);
+      int oct=CLAMP(chan[i].std.op[1].mult.val,-8,7);
+      uint8_t next=static_cast<uint8_t>((cur&~vcss::OPT_OSC2_OCTAVE_MASK)|((static_cast<uint8_t>(oct)&0x0F)<<vcss::OPT_OSC2_OCTAVE_SHIFT));
+      writeChannelTimbreReg(i,vcss::TIMBRE_OPTIONS_OFFSET.offset,next);
+    }
+    if (chan[i].std.op[0].am.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_MOD3_DEPTH_OFFSET.offset,static_cast<uint8_t>(static_cast<signed char>(CLAMP(chan[i].std.op[0].am.val,-128,127))));
+    }
+    if (chan[i].std.op[1].am.had) {
+      writeChannelTimbreReg(i,vcss::TIMBRE_MOD4_DEPTH_OFFSET.offset,static_cast<uint8_t>(static_cast<signed char>(CLAMP(chan[i].std.op[1].am.val,-128,127))));
+    }
+
+    // Phase reset / Retrigger macro
+    if (chan[i].std.phaseReset.had && chan[i].std.phaseReset.val==1 && chan[i].active) {
+      chan[i].pendingNoteOn=true;
+    }
+
     if (chan[i].freqChanged || chan[i].pendingNoteOn || chan[i].pendingLegato) {
       chan[i].freq=chan[i].calcFreq();
       if (chan[i].freq<0) chan[i].freq=0;
@@ -281,11 +477,15 @@ void DivPlatformVCSS::tick(bool sysTick) {
       chan[i].freqChanged=false;
 
       if (chan[i].pendingNoteOn) {
-        rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_VELOCITY_OFFSET,chan[i].velocity&vcss::VOICE_VELOCITY_MASK);
+        uint8_t velByte=chan[i].velocity&vcss::VOICE_VELOCITY_MASK;
+        if (chan[i].forceLegato) {
+          velByte|=vcss::VOICE_LEGATO_BIT;
+        }
+        rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_VELOCITY_OFFSET,velByte);
         chan[i].pendingNoteOn=false;
         chan[i].pendingLegato=false;
       } else if (chan[i].active) {
-        // Commit pitch update smoothly without restarting active envelopes
+        // Commit pitch or velocity update smoothly without restarting active envelopes
         rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_VELOCITY_OFFSET,static_cast<uint8_t>(vcss::VOICE_LEGATO_BIT|(chan[i].velocity&vcss::VOICE_VELOCITY_MASK)));
         chan[i].pendingLegato=false;
       }
@@ -396,6 +596,60 @@ int DivPlatformVCSS::dispatch(DivCommand c) {
       }
       chan[c.chan].inPorta=c.value;
       break;
+    case DIV_CMD_C64_CUTOFF_SLIDE:
+      chan[c.chan].cutoffSlide=static_cast<short>(c.value*static_cast<signed char>(c.value2));
+      break;
+    case DIV_CMD_VCSS_TIMBRE_REG: {
+      uint8_t off=static_cast<uint8_t>(c.value&vcss::TIMBRE_OFFSET_MASK);
+      uint8_t val=static_cast<uint8_t>(c.value2&0xFF);
+      writeChannelTimbreReg(c.chan,off,val);
+      break;
+    }
+    case DIV_CMD_VCSS_GLOBAL_REG: {
+      uint8_t addr=static_cast<uint8_t>(c.value&0xFF);
+      uint8_t val=static_cast<uint8_t>(c.value2&0xFF);
+      if (addr<vcss::UNMAPPED_START_ADDR) {
+        rWrite(addr,val);
+      }
+      break;
+    }
+    case DIV_CMD_VCSS_VOICE_PARAM: {
+      uint8_t val=static_cast<uint8_t>(c.value2&0xFF);
+      switch (c.value) {
+        case 0: // 10xx: Note velocity (01-7F; 00 = instrument default)
+          chan[c.chan].velocityOverride=val&vcss::VOICE_VELOCITY_MASK;
+          if (chan[c.chan].velocityOverride>0) {
+            chan[c.chan].velocity=chan[c.chan].velocityOverride;
+            if (chan[c.chan].active && !chan[c.chan].pendingNoteOn) {
+              chan[c.chan].pendingLegato=true;
+            }
+          }
+          break;
+        case 1: // 11xx: Hardware portamento rate (00 = off, 01-3F = glide rate)
+          chan[c.chan].portamento=val&vcss::VOICE_PORTAMENTO_MASK;
+          updateVoiceStyle(c.chan);
+          break;
+        case 2: // 12xx: Voice Mod controller ($47, signed)
+          chan[c.chan].voiceMod=static_cast<signed char>(val);
+          rWriteVoice(static_cast<uint8_t>(c.chan),vcss::VOICE_MOD_OFFSET,val);
+          break;
+        case 3: // 13xx: Timbre slot override (00-03; FF = auto)
+          if (val==0xFF) {
+            chan[c.chan].slotOverride=-1;
+          } else {
+            chan[c.chan].slotOverride=val%numTimbres;
+            chan[c.chan].timbreSlot=chan[c.chan].slotOverride;
+            updateVoiceStyle(c.chan);
+          }
+          break;
+        case 4: // 14xx: Legato trigger mode (00 = normal, 01 = legato)
+          chan[c.chan].forceLegato=(val!=0);
+          break;
+        default:
+          break;
+      }
+      break;
+    }
     default:
       break;
   }
@@ -429,6 +683,10 @@ DivDispatchOscBuffer* DivPlatformVCSS::getOscBuffer(int ch) {
   return oscBuf[ch];
 }
 
+DivMacroInt* DivPlatformVCSS::getChanMacroInt(int ch) {
+  return &chan[ch].std;
+}
+
 unsigned char* DivPlatformVCSS::getRegisterPool() {
   return regPool;
 }
@@ -460,12 +718,23 @@ unsigned int DivPlatformVCSS::getMaxFreq(int ch) {
 }
 
 void DivPlatformVCSS::poke(unsigned int addr, unsigned short val) {
-  rWrite(static_cast<uint8_t>(addr&0xFF),static_cast<uint8_t>(val&0xFF));
+  uint8_t a=static_cast<uint8_t>(addr&0xFF);
+  uint8_t v=static_cast<uint8_t>(val&0xFF);
+  rWrite(a,v);
+  // Keep timbre slot cache coherent with manual pokes
+  if (a>=vcss::TIMBRE0_ADDR) {
+    int slot=(a-vcss::TIMBRE0_ADDR)/vcss::TIMBRE_STRIDE;
+    int off=(a-vcss::TIMBRE0_ADDR)%vcss::TIMBRE_STRIDE;
+    if (slot>=0 && slot<numTimbres) {
+      timbreSlots[slot].bytes[off]=v;
+      timbreSlots[slot].loaded=true;
+    }
+  }
 }
 
 void DivPlatformVCSS::poke(std::vector<DivRegWrite>& wlist) {
   for (DivRegWrite& i: wlist) {
-    rWrite(static_cast<uint8_t>(i.addr&0xFF),static_cast<uint8_t>(i.val&0xFF));
+    poke(i.addr,i.val);
   }
 }
 
@@ -527,7 +796,7 @@ void DivPlatformVCSS::reset() {
   rWriteGlobal(vcss::GLOBAL_LFO2_WAVE_ADDR,cfgLfo2Wave);
   rWriteGlobal(vcss::GLOBAL_LFO2_RATE_ADDR,cfgLfo2Rate);
 
-  // Preload Timbre 0 with default Warm Saw Lead timbre
+  // Preload Timbre 0 with default init Sine timbre
   DivInstrumentVCSS defaultTimbre;
   uint8_t packed[vcss::TIMBRE_STRIDE];
   defaultTimbre.packTimbre(packed);

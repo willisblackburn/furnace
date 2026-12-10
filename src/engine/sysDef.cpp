@@ -21,6 +21,7 @@
 #include "engine.h"
 #include "instrument.h"
 #include "song.h"
+#include "vcss_registers.h"
 #include "../ta-log.h"
 #include <map>
 
@@ -2849,6 +2850,89 @@ void DivEngine::registerSystems() {
     }
   );
 
+  EffectHandlerMap vcssEffectHandlerMap={
+    {0x10, {DIV_CMD_VCSS_VOICE_PARAM, _("10xx: Set note velocity (01-7F; 00: instrument default)"), constVal<0>, effectVal}},
+    {0x11, {DIV_CMD_VCSS_VOICE_PARAM, _("11xx: Set hardware portamento rate (00: off; 01-3F: slow to fast)"), constVal<1>, effectVal}},
+    {0x12, {DIV_CMD_VCSS_VOICE_PARAM, _("12xx: Set Voice Mod controller ($47, signed 00-7F: +0..+127, 80-FF: -128..-1)"), constVal<2>, effectVal}},
+    {0x13, {DIV_CMD_VCSS_VOICE_PARAM, _("13xx: Override hardware timbre slot (00-03; FF: auto allocation)"), constVal<3>, effectVal}},
+    {0x14, {DIV_CMD_VCSS_VOICE_PARAM, _("14xx: Legato trigger mode (00: normal retrigger; 01: legato on next note)"), constVal<4>, effectVal}},
+  };
+
+  EffectHandlerMap vcssPostEffectHandlerMap={
+    // Semantic timbre shortcuts (active timbre slot)
+    {0x15, {DIV_CMD_VCSS_TIMBRE_REG, _("15xy: Set Osc 1 wave & shape (x: 0=Sine 1=Tri 2=Saw 3=Square; y: shape 0-F)"), constVal<vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET.offset>, effectVal}},
+    {0x16, {DIV_CMD_VCSS_TIMBRE_REG, _("16xy: Set Osc 2 wave & shape (x: 0=Sine 1=Tri 2=Saw 3=Square; y: shape 0-F)"), constVal<vcss::TIMBRE_OSC2_WAVE_SHAPE_OFFSET.offset>, effectVal}},
+    {0x17, {DIV_CMD_VCSS_TIMBRE_REG, _("17xx: Set filter mode (bit 7: enable; bit 6: 2nd stage; bits 2-0: 0=LP 1=HP 2=BP 3=Notch 4=AP 5=Peak)"), constVal<vcss::TIMBRE_FILTER_MODE_OFFSET.offset>, effectVal}},
+    {0x18, {DIV_CMD_VCSS_TIMBRE_REG, _("18xx: Set filter cutoff (00-ED)"), constVal<vcss::TIMBRE_FILTER_CUTOFF_OFFSET.offset>, effectVal}},
+    {0x19, {DIV_CMD_VCSS_TIMBRE_REG, _("19xx: Set filter resonance (00-FF)"), constVal<vcss::TIMBRE_FILTER_RESONANCE_OFFSET.offset>, effectVal}},
+    {0x1A, {DIV_CMD_VCSS_TIMBRE_REG, _("1Axx: Set filter drive (00-5F; 3F=1.0x unity)"), constVal<vcss::TIMBRE_FILTER_DRIVE_OFFSET.offset>, effectVal}},
+    {0x1B, {DIV_CMD_VCSS_TIMBRE_REG, _("1Bxx: Set FM depth (Osc 2 -> Osc 1, 00-FF)"), constVal<vcss::TIMBRE_FM_DEPTH_OFFSET.offset>, effectVal}},
+    {0x1C, {DIV_CMD_VCSS_TIMBRE_REG, _("1Cxx: Set Osc 2 self-feedback depth (00-FF)"), constVal<vcss::TIMBRE_FEEDBACK_DEPTH_OFFSET.offset>, effectVal}},
+    {0x1D, {DIV_CMD_VCSS_TIMBRE_REG, _("1Dxx: Set noise level (00-3F)"), constVal<vcss::TIMBRE_NOISE_LEVEL_OFFSET.offset>, effectVal}},
+    {0x1E, {DIV_CMD_VCSS_TIMBRE_REG, _("1Exx: Set ring mod level (00-3F)"), constVal<vcss::TIMBRE_RING_LEVEL_OFFSET.offset>, effectVal}},
+    {0x1F, {DIV_CMD_VCSS_TIMBRE_REG, _("1Fxx: Set EG2 dest mask (bit0:Osc1 bit1:Osc2 bit2:FM bit3:FB bit4:Noise bit5:Ring)"), constVal<vcss::TIMBRE_EG2_DEST_OFFSET.offset>, effectVal}},
+
+    // Cutoff slides (SID-style)
+    {0x20, {DIV_CMD_C64_CUTOFF_SLIDE, _("20xx: Filter cutoff slide up (00: stop)"), effectVal, constVal<1>}},
+    {0x21, {DIV_CMD_C64_CUTOFF_SLIDE, _("21xx: Filter cutoff slide down (00: stop)"), effectVal, constVal<-1>}},
+
+    // Mod matrix depth shortcuts
+    {0x22, {DIV_CMD_VCSS_TIMBRE_REG, _("22xx: Set Mod Slot 1 depth (signed 8-bit)"), constVal<vcss::TIMBRE_MOD1_DEPTH_OFFSET.offset>, effectVal}},
+    {0x23, {DIV_CMD_VCSS_TIMBRE_REG, _("23xx: Set Mod Slot 2 depth (signed 8-bit)"), constVal<vcss::TIMBRE_MOD2_DEPTH_OFFSET.offset>, effectVal}},
+    {0x24, {DIV_CMD_VCSS_TIMBRE_REG, _("24xx: Set Mod Slot 3 depth (signed 8-bit)"), constVal<vcss::TIMBRE_MOD3_DEPTH_OFFSET.offset>, effectVal}},
+    {0x25, {DIV_CMD_VCSS_TIMBRE_REG, _("25xx: Set Mod Slot 4 depth (signed 8-bit)"), constVal<vcss::TIMBRE_MOD4_DEPTH_OFFSET.offset>, effectVal}},
+
+    // Global VCSS registers ($00-$0D)
+    {0x26, {DIV_CMD_VCSS_GLOBAL_REG, _("26xx: Set Global Mod Control 1 ($04, signed)"), constVal<vcss::GLOBAL_MOD_CONTROL1_ADDR.addr>, effectVal}},
+    {0x27, {DIV_CMD_VCSS_GLOBAL_REG, _("27xx: Set Global Mod Control 2 ($05, signed)"), constVal<vcss::GLOBAL_MOD_CONTROL2_ADDR.addr>, effectVal}},
+    {0x28, {DIV_CMD_VCSS_GLOBAL_REG, _("28xx: Set Global Mod Control 3 ($06, signed)"), constVal<vcss::GLOBAL_MOD_CONTROL3_ADDR.addr>, effectVal}},
+    {0x29, {DIV_CMD_VCSS_GLOBAL_REG, _("29xx: Set Global Mod Control 4 ($07, signed)"), constVal<vcss::GLOBAL_MOD_CONTROL4_ADDR.addr>, effectVal}},
+    {0x2A, {DIV_CMD_VCSS_GLOBAL_REG, _("2Axx: Set Global LFO 1 waveform ($08, 0:Sine 1:Tri 2:Saw 3:Square)"), constVal<vcss::GLOBAL_LFO1_WAVE_ADDR.addr>, effectVal}},
+    {0x2B, {DIV_CMD_VCSS_GLOBAL_REG, _("2Bxx: Set Global LFO 1 rate high byte ($0A)"), constVal<vcss::GLOBAL_LFO1_RATE_HI_ADDR.addr>, effectVal}},
+    {0x2C, {DIV_CMD_VCSS_GLOBAL_REG, _("2Cxx: Set Global LFO 1 rate low byte ($09)"), constVal<vcss::GLOBAL_LFO1_RATE_LO_ADDR.addr>, effectVal}},
+    {0x2D, {DIV_CMD_VCSS_GLOBAL_REG, _("2Dxx: Set Global LFO 2 waveform ($0B, 0:Sine 1:Tri 2:Saw 3:Square)"), constVal<vcss::GLOBAL_LFO2_WAVE_ADDR.addr>, effectVal}},
+    {0x2E, {DIV_CMD_VCSS_GLOBAL_REG, _("2Exx: Set Global LFO 2 rate high byte ($0D)"), constVal<vcss::GLOBAL_LFO2_RATE_HI_ADDR.addr>, effectVal}},
+    {0x2F, {DIV_CMD_VCSS_GLOBAL_REG, _("2Fxx: Set Global LFO 2 rate low byte ($0C)"), constVal<vcss::GLOBAL_LFO2_RATE_LO_ADDR.addr>, effectVal}},
+
+    // Direct 1:1 Timbre register writes (30xx-4Fxx -> Timbre offsets +0..+31)
+    {0x30, {DIV_CMD_VCSS_TIMBRE_REG, _("30xx: Timbre +00 (Osc 1 Wave/Shape)"), constVal<0>, effectVal}},
+    {0x31, {DIV_CMD_VCSS_TIMBRE_REG, _("31xx: Timbre +01 (Osc 1 Attack, 00-3F)"), constVal<1>, effectVal}},
+    {0x32, {DIV_CMD_VCSS_TIMBRE_REG, _("32xx: Timbre +02 (Osc 1 Decay, 00-3F)"), constVal<2>, effectVal}},
+    {0x33, {DIV_CMD_VCSS_TIMBRE_REG, _("33xx: Timbre +03 (Osc 1 Sustain / EG1 Mode)"), constVal<3>, effectVal}},
+    {0x34, {DIV_CMD_VCSS_TIMBRE_REG, _("34xx: Timbre +04 (Osc 1 Release, 00-3F)"), constVal<4>, effectVal}},
+    {0x35, {DIV_CMD_VCSS_TIMBRE_REG, _("35xx: Timbre +05 (Osc 1 Level / Playback Mode)"), constVal<5>, effectVal}},
+    {0x36, {DIV_CMD_VCSS_TIMBRE_REG, _("36xx: Timbre +06 (Osc 2 Detune Low)"), constVal<6>, effectVal}},
+    {0x37, {DIV_CMD_VCSS_TIMBRE_REG, _("37xx: Timbre +07 (Osc 2 Detune High)"), constVal<7>, effectVal}},
+    {0x38, {DIV_CMD_VCSS_TIMBRE_REG, _("38xx: Timbre +08 (Osc 2 Wave/Shape)"), constVal<8>, effectVal}},
+    {0x39, {DIV_CMD_VCSS_TIMBRE_REG, _("39xx: Timbre +09 (Osc 2 Attack, 00-3F)"), constVal<9>, effectVal}},
+    {0x3A, {DIV_CMD_VCSS_TIMBRE_REG, _("3Axx: Timbre +10 (Osc 2 Decay, 00-3F)"), constVal<10>, effectVal}},
+    {0x3B, {DIV_CMD_VCSS_TIMBRE_REG, _("3Bxx: Timbre +11 (Osc 2 Sustain / EG2 Mode)"), constVal<11>, effectVal}},
+    {0x3C, {DIV_CMD_VCSS_TIMBRE_REG, _("3Cxx: Timbre +12 (Osc 2 Release, 00-3F)"), constVal<12>, effectVal}},
+    {0x3D, {DIV_CMD_VCSS_TIMBRE_REG, _("3Dxx: Timbre +13 (Osc 2 Level / Playback Mode)"), constVal<13>, effectVal}},
+    {0x3E, {DIV_CMD_VCSS_TIMBRE_REG, _("3Exx: Timbre +14 (FM Depth, 00-FF)"), constVal<14>, effectVal}},
+    {0x3F, {DIV_CMD_VCSS_TIMBRE_REG, _("3Fxx: Timbre +15 (Feedback Depth, 00-FF)"), constVal<15>, effectVal}},
+    {0x40, {DIV_CMD_VCSS_TIMBRE_REG, _("40xx: Timbre +16 (White Noise Level, 00-3F)"), constVal<16>, effectVal}},
+    {0x41, {DIV_CMD_VCSS_TIMBRE_REG, _("41xx: Timbre +17 (Ring Mod Level, 00-3F)"), constVal<17>, effectVal}},
+    {0x42, {DIV_CMD_VCSS_TIMBRE_REG, _("42xx: Timbre +18 (Options: Sync/EG2Cyc/NoiseMode/RingMode/Osc2Oct)"), constVal<18>, effectVal}},
+    {0x43, {DIV_CMD_VCSS_TIMBRE_REG, _("43xx: Timbre +19 (Filter Mode)"), constVal<19>, effectVal}},
+    {0x44, {DIV_CMD_VCSS_TIMBRE_REG, _("44xx: Timbre +20 (Filter Cutoff, 00-ED)"), constVal<20>, effectVal}},
+    {0x45, {DIV_CMD_VCSS_TIMBRE_REG, _("45xx: Timbre +21 (Filter Resonance, 00-FF)"), constVal<21>, effectVal}},
+    {0x46, {DIV_CMD_VCSS_TIMBRE_REG, _("46xx: Timbre +22 (Filter Drive, 00-5F)"), constVal<22>, effectVal}},
+    {0x47, {DIV_CMD_VCSS_TIMBRE_REG, _("47xx: Timbre +23 (EG2 Dest Mask, 00-3F)"), constVal<23>, effectVal}},
+    {0x48, {DIV_CMD_VCSS_TIMBRE_REG, _("48xy: Timbre +24 (Mod 1 Route: x=Dest, y=Src)"), constVal<24>, effectVal}},
+    {0x49, {DIV_CMD_VCSS_TIMBRE_REG, _("49xx: Timbre +25 (Mod 1 Depth, signed)"), constVal<25>, effectVal}},
+    {0x4A, {DIV_CMD_VCSS_TIMBRE_REG, _("4Axy: Timbre +26 (Mod 2 Route: x=Dest, y=Src)"), constVal<26>, effectVal}},
+    {0x4B, {DIV_CMD_VCSS_TIMBRE_REG, _("4Bxx: Timbre +27 (Mod 2 Depth, signed)"), constVal<27>, effectVal}},
+    {0x4C, {DIV_CMD_VCSS_TIMBRE_REG, _("4Cxy: Timbre +28 (Mod 3 Route: x=Dest, y=Src)"), constVal<28>, effectVal}},
+    {0x4D, {DIV_CMD_VCSS_TIMBRE_REG, _("4Dxx: Timbre +29 (Mod 3 Depth, signed)"), constVal<29>, effectVal}},
+    {0x4E, {DIV_CMD_VCSS_TIMBRE_REG, _("4Exy: Timbre +30 (Mod 4 Route: x=Dest, y=Src)"), constVal<30>, effectVal}},
+    {0x4F, {DIV_CMD_VCSS_TIMBRE_REG, _("4Fxx: Timbre +31 (Mod 4 Depth, signed)"), constVal<31>, effectVal}},
+
+    // Master output volume ($00-$01)
+    {0x50, {DIV_CMD_VCSS_GLOBAL_REG, _("50xx: Set Global Master Left level ($00, 00-47; 3F=unity)"), constVal<vcss::GLOBAL_MASTER_LEFT_ADDR.addr>, effectVal}},
+    {0x51, {DIV_CMD_VCSS_GLOBAL_REG, _("51xx: Set Global Master Right level ($01, 00-47; 3F=unity)"), constVal<vcss::GLOBAL_MASTER_RIGHT_ADDR.addr>, effectVal}},
+  };
+
   sysDefs[DIV_SYSTEM_VCSS]=new DivSysDef(
     _("Astra 83 VCSS"), NULL, 0xe8, 0, 8, 8, 8,
     false, true, 0, false, 0, 0, 0,
@@ -2860,7 +2944,9 @@ void DivEngine::registerSystems() {
         DIV_CH_WAVE,
         DIV_INS_VCSS
       );
-    })
+    }),
+    vcssEffectHandlerMap,
+    vcssPostEffectHandlerMap
   );
 
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(

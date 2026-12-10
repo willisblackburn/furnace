@@ -30,9 +30,13 @@ class DivPlatformVCSS: public DivDispatch {
   struct Channel: public SharedChannel {
     unsigned char panL, panR;
     unsigned char velocity;
+    unsigned char velocityOverride; // 0 = use instrument default, 1..127 = sticky 10xx override
     unsigned char portamento;
     signed char voiceMod;
     int timbreSlot;
+    int slotOverride; // -1 = auto / instrument pin, 0..numTimbres-1 = sticky 13xx override
+    short cutoffSlide;
+    bool forceLegato;
     bool pendingNoteOn;
     bool pendingLegato;
     bool pendingNoteOff;
@@ -41,9 +45,13 @@ class DivPlatformVCSS: public DivDispatch {
       panL(255),
       panR(255),
       velocity(127),
+      velocityOverride(0),
       portamento(0),
       voiceMod(0),
       timbreSlot(0),
+      slotOverride(-1),
+      cutoffSlide(0),
+      forceLegato(false),
       pendingNoteOn(false),
       pendingLegato(false),
       pendingNoteOff(false) {}
@@ -89,7 +97,8 @@ class DivPlatformVCSS: public DivDispatch {
   void rWriteGlobal(vcss::GlobalReg16 reg, uint16_t val);
   void rWriteVoice(uint8_t voice, vcss::VoiceReg8 reg, uint8_t val);
   void rWriteVoice(uint8_t voice, vcss::VoiceReg16 reg, uint16_t val);
-  void rWriteTimbre(uint8_t timbre, vcss::TimbreReg8 reg, uint8_t val);
+  void writeChannelTimbreReg(int ch, uint8_t offset, uint8_t val);
+  uint8_t readChannelTimbreReg(int ch, uint8_t offset) const;
 
   void updateVoiceLevels(int ch);
   void updateVoiceStyle(int ch);
@@ -101,6 +110,7 @@ class DivPlatformVCSS: public DivDispatch {
     int dispatch(DivCommand c);
     SharedChannel* getChanState(int chan);
     DivDispatchOscBuffer* getOscBuffer(int chan);
+    DivMacroInt* getChanMacroInt(int ch);
     unsigned char* getRegisterPool();
     int getRegisterPoolSize();
     void reset();

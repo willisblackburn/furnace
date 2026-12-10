@@ -227,6 +227,9 @@ int DivCS::getCmdLength(unsigned char ext) {
     case DIV_CMD_KLATTSCH_FORMANT:
     case DIV_CMD_KLATTSCH_AMP:
     case DIV_CMD_TEST_REG:
+    case DIV_CMD_VCSS_TIMBRE_REG:
+    case DIV_CMD_VCSS_GLOBAL_REG:
+    case DIV_CMD_VCSS_VOICE_PARAM:
       return 2;
     case DIV_CMD_C64_FINE_DUTY:
     case DIV_CMD_C64_FINE_CUTOFF:
@@ -663,6 +666,9 @@ void writeCommandValues(SafeWriter* w, const DivCommand& c, bool bigEndian) {
     case DIV_CMD_KLATTSCH_FORMANT:
     case DIV_CMD_KLATTSCH_AMP:
     case DIV_CMD_TEST_REG:
+    case DIV_CMD_VCSS_TIMBRE_REG:
+    case DIV_CMD_VCSS_GLOBAL_REG:
+    case DIV_CMD_VCSS_VOICE_PARAM:
       w->writeC(c.value);
       w->writeC(c.value2);
       break;
