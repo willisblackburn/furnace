@@ -20,6 +20,7 @@
 #include "dataErrors.h"
 #include "engine.h"
 #include "instrument.h"
+#include "vcss_registers.h"
 #include "../ta-log.h"
 #include "../fileutils.h"
 
@@ -894,6 +895,176 @@ bool DivInstrumentKlattsch::operator==(const DivInstrumentKlattsch& other) {
   );
 }
 
+void DivInstrumentVCSS::packTimbre(unsigned char out[32]) const {
+  out[vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET.offset]=vcss::pack_wave_shape(osc1Wave,osc1Shape);
+  out[vcss::TIMBRE_OSC1_ATTACK_OFFSET.offset]=osc1Attack&vcss::TIMBRE_EG_RATE_MASK;
+  out[vcss::TIMBRE_OSC1_DECAY_OFFSET.offset]=osc1Decay&vcss::TIMBRE_EG_RATE_MASK;
+  out[vcss::TIMBRE_OSC1_SUSTAIN_OFFSET.offset]=(unsigned char)(((osc1EgMode&vcss::TIMBRE_EG_MODE_MASK)<<vcss::TIMBRE_EG_MODE_SHIFT)|(osc1Sustain&vcss::TIMBRE_LEVEL_MASK));
+  out[vcss::TIMBRE_OSC1_RELEASE_OFFSET.offset]=osc1Release&vcss::TIMBRE_EG_RATE_MASK;
+  out[vcss::TIMBRE_OSC1_LEVEL_OFFSET.offset]=(unsigned char)(((osc1Mode&vcss::TIMBRE_OSC_MODE_MASK)<<vcss::TIMBRE_OSC_MODE_SHIFT)|(osc1Level&vcss::TIMBRE_LEVEL_MASK));
+
+  unsigned short det=(unsigned short)osc2Detune;
+  out[vcss::TIMBRE_OSC2_DETUNE_LO_OFFSET.offset]=(unsigned char)(det&0xff);
+  out[vcss::TIMBRE_OSC2_DETUNE_HI_OFFSET.offset]=(unsigned char)((det>>8)&0xff);
+  out[vcss::TIMBRE_OSC2_WAVE_SHAPE_OFFSET.offset]=vcss::pack_wave_shape(osc2Wave,osc2Shape);
+  out[vcss::TIMBRE_OSC2_ATTACK_OFFSET.offset]=osc2Attack&vcss::TIMBRE_EG_RATE_MASK;
+  out[vcss::TIMBRE_OSC2_DECAY_OFFSET.offset]=osc2Decay&vcss::TIMBRE_EG_RATE_MASK;
+  out[vcss::TIMBRE_OSC2_SUSTAIN_OFFSET.offset]=(unsigned char)(((osc2EgMode&vcss::TIMBRE_EG_MODE_MASK)<<vcss::TIMBRE_EG_MODE_SHIFT)|(osc2Sustain&vcss::TIMBRE_LEVEL_MASK));
+  out[vcss::TIMBRE_OSC2_RELEASE_OFFSET.offset]=osc2Release&vcss::TIMBRE_EG_RATE_MASK;
+  out[vcss::TIMBRE_OSC2_LEVEL_OFFSET.offset]=(unsigned char)(((osc2Mode&vcss::TIMBRE_OSC_MODE_MASK)<<vcss::TIMBRE_OSC_MODE_SHIFT)|(osc2Level&vcss::TIMBRE_LEVEL_MASK));
+
+  out[vcss::TIMBRE_FM_DEPTH_OFFSET.offset]=fmDepth;
+  out[vcss::TIMBRE_FEEDBACK_DEPTH_OFFSET.offset]=fbDepth;
+  out[vcss::TIMBRE_NOISE_LEVEL_OFFSET.offset]=noiseLevel&vcss::TIMBRE_LEVEL_MASK;
+  out[vcss::TIMBRE_RING_LEVEL_OFFSET.offset]=ringLevel&vcss::TIMBRE_LEVEL_MASK;
+
+  unsigned char opts=0;
+  if (hardSync) opts|=vcss::OPT_HARD_SYNC_BIT;
+  if (eg2Cycle) opts|=vcss::OPT_EG2_CYCLE_BIT;
+  if (noiseMode) opts|=vcss::OPT_NOISE_MODE_BIT;
+  if (ringMode) opts|=vcss::OPT_RING_MODE_BIT;
+  opts|=(unsigned char)(((unsigned char)osc2Octave&0x0f)<<vcss::OPT_OSC2_OCTAVE_SHIFT);
+  out[vcss::TIMBRE_OPTIONS_OFFSET.offset]=opts;
+
+  unsigned char fmode=(unsigned char)(filterType&vcss::FILTER_TYPE_MASK);
+  if (filterEnable) fmode|=vcss::FILTER_ENABLE_BIT;
+  if (filterStage) fmode|=vcss::FILTER_STAGE_BIT;
+  out[vcss::TIMBRE_FILTER_MODE_OFFSET.offset]=fmode;
+  out[vcss::TIMBRE_FILTER_CUTOFF_OFFSET.offset]=filterCutoff;
+  out[vcss::TIMBRE_FILTER_RESONANCE_OFFSET.offset]=filterResonance;
+  out[vcss::TIMBRE_FILTER_DRIVE_OFFSET.offset]=filterDrive&vcss::FILTER_DRIVE_MASK;
+  out[vcss::TIMBRE_EG2_DEST_OFFSET.offset]=eg2Dest&0x3f;
+
+  out[vcss::TIMBRE_MOD1_ROUTE_OFFSET.offset]=vcss::pack_mod_route(mod[0].dst,mod[0].src);
+  out[vcss::TIMBRE_MOD1_DEPTH_OFFSET.offset]=(unsigned char)mod[0].depth;
+  out[vcss::TIMBRE_MOD2_ROUTE_OFFSET.offset]=vcss::pack_mod_route(mod[1].dst,mod[1].src);
+  out[vcss::TIMBRE_MOD2_DEPTH_OFFSET.offset]=(unsigned char)mod[1].depth;
+  out[vcss::TIMBRE_MOD3_ROUTE_OFFSET.offset]=vcss::pack_mod_route(mod[2].dst,mod[2].src);
+  out[vcss::TIMBRE_MOD3_DEPTH_OFFSET.offset]=(unsigned char)mod[2].depth;
+  out[vcss::TIMBRE_MOD4_ROUTE_OFFSET.offset]=vcss::pack_mod_route(mod[3].dst,mod[3].src);
+  out[vcss::TIMBRE_MOD4_DEPTH_OFFSET.offset]=(unsigned char)mod[3].depth;
+}
+
+void DivInstrumentVCSS::unpackTimbre(const unsigned char in[32]) {
+  unsigned char ws1=in[vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET.offset];
+  osc1Wave=(ws1>>vcss::TIMBRE_WAVE_SHIFT)&vcss::TIMBRE_WAVE_MASK;
+  osc1Shape=ws1&vcss::TIMBRE_SHAPE_MASK;
+  osc1Attack=in[vcss::TIMBRE_OSC1_ATTACK_OFFSET.offset]&vcss::TIMBRE_EG_RATE_MASK;
+  osc1Decay=in[vcss::TIMBRE_OSC1_DECAY_OFFSET.offset]&vcss::TIMBRE_EG_RATE_MASK;
+  unsigned char sus1=in[vcss::TIMBRE_OSC1_SUSTAIN_OFFSET.offset];
+  osc1Sustain=sus1&vcss::TIMBRE_LEVEL_MASK;
+  osc1EgMode=(sus1>>vcss::TIMBRE_EG_MODE_SHIFT)&vcss::TIMBRE_EG_MODE_MASK;
+  osc1Release=in[vcss::TIMBRE_OSC1_RELEASE_OFFSET.offset]&vcss::TIMBRE_EG_RATE_MASK;
+  unsigned char lvl1=in[vcss::TIMBRE_OSC1_LEVEL_OFFSET.offset];
+  osc1Level=lvl1&vcss::TIMBRE_LEVEL_MASK;
+  osc1Mode=(lvl1>>vcss::TIMBRE_OSC_MODE_SHIFT)&vcss::TIMBRE_OSC_MODE_MASK;
+
+  osc2Detune=(short)(in[vcss::TIMBRE_OSC2_DETUNE_LO_OFFSET.offset]|((unsigned short)in[vcss::TIMBRE_OSC2_DETUNE_HI_OFFSET.offset]<<8));
+  unsigned char ws2=in[vcss::TIMBRE_OSC2_WAVE_SHAPE_OFFSET.offset];
+  osc2Wave=(ws2>>vcss::TIMBRE_WAVE_SHIFT)&vcss::TIMBRE_WAVE_MASK;
+  osc2Shape=ws2&vcss::TIMBRE_SHAPE_MASK;
+  osc2Attack=in[vcss::TIMBRE_OSC2_ATTACK_OFFSET.offset]&vcss::TIMBRE_EG_RATE_MASK;
+  osc2Decay=in[vcss::TIMBRE_OSC2_DECAY_OFFSET.offset]&vcss::TIMBRE_EG_RATE_MASK;
+  unsigned char sus2=in[vcss::TIMBRE_OSC2_SUSTAIN_OFFSET.offset];
+  osc2Sustain=sus2&vcss::TIMBRE_LEVEL_MASK;
+  osc2EgMode=(sus2>>vcss::TIMBRE_EG_MODE_SHIFT)&vcss::TIMBRE_EG_MODE_MASK;
+  osc2Release=in[vcss::TIMBRE_OSC2_RELEASE_OFFSET.offset]&vcss::TIMBRE_EG_RATE_MASK;
+  unsigned char lvl2=in[vcss::TIMBRE_OSC2_LEVEL_OFFSET.offset];
+  osc2Level=lvl2&vcss::TIMBRE_LEVEL_MASK;
+  osc2Mode=(lvl2>>vcss::TIMBRE_OSC_MODE_SHIFT)&vcss::TIMBRE_OSC_MODE_MASK;
+
+  fmDepth=in[vcss::TIMBRE_FM_DEPTH_OFFSET.offset];
+  fbDepth=in[vcss::TIMBRE_FEEDBACK_DEPTH_OFFSET.offset];
+  noiseLevel=in[vcss::TIMBRE_NOISE_LEVEL_OFFSET.offset]&vcss::TIMBRE_LEVEL_MASK;
+  ringLevel=in[vcss::TIMBRE_RING_LEVEL_OFFSET.offset]&vcss::TIMBRE_LEVEL_MASK;
+
+  unsigned char opts=in[vcss::TIMBRE_OPTIONS_OFFSET.offset];
+  hardSync=(opts&vcss::OPT_HARD_SYNC_BIT)!=0;
+  eg2Cycle=(opts&vcss::OPT_EG2_CYCLE_BIT)!=0;
+  noiseMode=(opts&vcss::OPT_NOISE_MODE_BIT)!=0;
+  ringMode=(opts&vcss::OPT_RING_MODE_BIT)!=0;
+  osc2Octave=(signed char)((signed char)(opts&vcss::OPT_OSC2_OCTAVE_MASK)>>vcss::OPT_OSC2_OCTAVE_SHIFT);
+
+  unsigned char fmode=in[vcss::TIMBRE_FILTER_MODE_OFFSET.offset];
+  filterType=fmode&vcss::FILTER_TYPE_MASK;
+  filterEnable=(fmode&vcss::FILTER_ENABLE_BIT)!=0;
+  filterStage=(fmode&vcss::FILTER_STAGE_BIT)?1:0;
+  filterCutoff=in[vcss::TIMBRE_FILTER_CUTOFF_OFFSET.offset];
+  filterResonance=in[vcss::TIMBRE_FILTER_RESONANCE_OFFSET.offset];
+  filterDrive=in[vcss::TIMBRE_FILTER_DRIVE_OFFSET.offset]&vcss::FILTER_DRIVE_MASK;
+  eg2Dest=in[vcss::TIMBRE_EG2_DEST_OFFSET.offset]&0x3f;
+
+  const unsigned char routeOffs[4]={
+    vcss::TIMBRE_MOD1_ROUTE_OFFSET.offset,
+    vcss::TIMBRE_MOD2_ROUTE_OFFSET.offset,
+    vcss::TIMBRE_MOD3_ROUTE_OFFSET.offset,
+    vcss::TIMBRE_MOD4_ROUTE_OFFSET.offset
+  };
+  const unsigned char depthOffs[4]={
+    vcss::TIMBRE_MOD1_DEPTH_OFFSET.offset,
+    vcss::TIMBRE_MOD2_DEPTH_OFFSET.offset,
+    vcss::TIMBRE_MOD3_DEPTH_OFFSET.offset,
+    vcss::TIMBRE_MOD4_DEPTH_OFFSET.offset
+  };
+  for (int i=0; i<4; i++) {
+    mod[i].src=in[routeOffs[i]]&0x0f;
+    mod[i].dst=(in[routeOffs[i]]>>4)&0x0f;
+    mod[i].depth=(signed char)in[depthOffs[i]];
+  }
+}
+
+bool DivInstrumentVCSS::operator==(const DivInstrumentVCSS& other) {
+  return (
+    _C(timbreSlot) &&
+    _C(velocity) &&
+    _C(osc1Wave) &&
+    _C(osc1Shape) &&
+    _C(osc1Attack) &&
+    _C(osc1Decay) &&
+    _C(osc1Sustain) &&
+    _C(osc1EgMode) &&
+    _C(osc1Release) &&
+    _C(osc1Level) &&
+    _C(osc1Mode) &&
+    _C(osc2Detune) &&
+    _C(osc2Octave) &&
+    _C(osc2Wave) &&
+    _C(osc2Shape) &&
+    _C(osc2Attack) &&
+    _C(osc2Decay) &&
+    _C(osc2Sustain) &&
+    _C(osc2EgMode) &&
+    _C(osc2Release) &&
+    _C(osc2Level) &&
+    _C(osc2Mode) &&
+    _C(fmDepth) &&
+    _C(fbDepth) &&
+    _C(noiseLevel) &&
+    _C(ringLevel) &&
+    _C(hardSync) &&
+    _C(eg2Cycle) &&
+    _C(noiseMode) &&
+    _C(ringMode) &&
+    _C(filterEnable) &&
+    _C(filterStage) &&
+    _C(filterType) &&
+    _C(filterCutoff) &&
+    _C(filterResonance) &&
+    _C(filterDrive) &&
+    _C(eg2Dest) &&
+    _C(mod[0]) &&
+    _C(mod[1]) &&
+    _C(mod[2]) &&
+    _C(mod[3]) &&
+    _C(initLfo1) &&
+    _C(initLfo2) &&
+    _C(lfo1Wave) &&
+    _C(lfo2Wave) &&
+    _C(lfo1Rate) &&
+    _C(lfo2Rate)
+  );
+}
+
 #undef _C
 
 #define CONSIDER(x,t) \
@@ -1748,6 +1919,23 @@ void DivInstrument::writeFeatureKT(SafeWriter* w) {
   FEATURE_END;
 }
 
+void DivInstrument::writeFeatureVC(SafeWriter* w) {
+  FEATURE_BEGIN("VC");
+
+  unsigned char packed[32];
+  vcss.packTimbre(packed);
+  w->write(packed,32);
+
+  w->writeC((unsigned char)vcss.timbreSlot);
+  w->writeC(vcss.velocity);
+  unsigned char lfoFlags=(vcss.initLfo1?1:0)|(vcss.initLfo2?2:0)|((vcss.lfo1Wave&3)<<2)|((vcss.lfo2Wave&3)<<4);
+  w->writeC(lfoFlags);
+  w->writeS(vcss.lfo1Rate);
+  w->writeS(vcss.lfo2Rate);
+
+  FEATURE_END;
+}
+
 void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bool insName) {
   size_t blockStartSeek=0;
   size_t blockEndSeek=0;
@@ -1796,6 +1984,7 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   bool featureS2=false;
   bool featureS3=false;
   bool featureKT=false;
+  bool featureVC=false;
 
   bool checkForWL=false;
 
@@ -2049,6 +2238,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
       case DIV_INS_KLATTSCH:
         featureKT=true;
         break;
+      case DIV_INS_VCSS:
+        featureVC=true;
+        break;
       case DIV_INS_SUPERVISION:
         featureSM=true;
         if (amiga.useSample) featureSL=true;
@@ -2116,6 +2308,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
     }
     if (klattsch!=defaultIns.klattsch) {
       featureKT=true;
+    }
+    if (vcss!=defaultIns.vcss) {
+      featureVC=true;
     }
   }
 
@@ -2275,6 +2470,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   }
   if (featureKT) {
     writeFeatureKT(w);
+  }
+  if (featureVC) {
+    writeFeatureVC(w);
   }
 
   if (fui && (featureSL || featureWL)) {
@@ -3414,6 +3612,29 @@ void DivInstrument::readFeatureKT(SafeReader& reader, short version) {
   READ_FEAT_END;
 }
 
+void DivInstrument::readFeatureVC(SafeReader& reader, short version) {
+  READ_FEAT_BEGIN;
+
+  if (reader.tell()+32<=endOfFeat) {
+    unsigned char packed[32];
+    reader.read(packed,32);
+    vcss.unpackTimbre(packed);
+  }
+  if (reader.tell()<endOfFeat) vcss.timbreSlot=(signed char)reader.readC();
+  if (reader.tell()<endOfFeat) vcss.velocity=reader.readC();
+  if (reader.tell()<endOfFeat) {
+    unsigned char lfoFlags=reader.readC();
+    vcss.initLfo1=(lfoFlags&1)!=0;
+    vcss.initLfo2=(lfoFlags&2)!=0;
+    vcss.lfo1Wave=(lfoFlags>>2)&3;
+    vcss.lfo2Wave=(lfoFlags>>4)&3;
+  }
+  if (reader.tell()+2<=endOfFeat) vcss.lfo1Rate=(unsigned short)reader.readS();
+  if (reader.tell()+2<=endOfFeat) vcss.lfo2Rate=(unsigned short)reader.readS();
+
+  READ_FEAT_END;
+}
+
 DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, bool fui, DivSong* song) {
   unsigned char featCode[2];
   bool volIsCutoff=false;
@@ -3496,6 +3717,8 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
       readFeatureS3(reader,version);
     } else if (memcmp(featCode,"KT",2)==0) { // Klattsch
       readFeatureKT(reader,version);
+    } else if (memcmp(featCode,"VC",2)==0) { // VCSS
+      readFeatureVC(reader,version);
     } else {
       if (song==NULL && (memcmp(featCode,"SL",2)==0 || (memcmp(featCode,"WL",2)==0) || (memcmp(featCode,"LS",2)==0) || (memcmp(featCode,"LW",2)==0))) {
         // nothing

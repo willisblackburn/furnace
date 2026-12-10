@@ -2849,6 +2849,20 @@ void DivEngine::registerSystems() {
     }
   );
 
+  sysDefs[DIV_SYSTEM_VCSS]=new DivSysDef(
+    _("Astra 83 VCSS"), NULL, 0xe8, 0, 8, 8, 8,
+    false, true, 0, false, 0, 0, 0,
+    _("Vintage Computer Sound Synthesizer (VCSS) — 8-voice dual-oscillator hybrid FM/subtractive synthesizer with resonant Chamberlin SVF and 4-slot modulation matrix."),
+    DivChanDefFunc([](unsigned short ch) -> DivChanDef {
+      return DivChanDef(
+        fmt::sprintf("Voice %d",ch+1),
+        fmt::sprintf("V%d",ch+1),
+        DIV_CH_WAVE,
+        DIV_INS_VCSS
+      );
+    })
+  );
+
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(
     _("Dummy System"), NULL, 0xfd, 0, 8, 1, 128,
     false, true, 0, false, 0, 0, 0,

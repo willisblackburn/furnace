@@ -18,3 +18,6 @@
 	path = extern/YM2414-LLE
 	url = https://github.com/nukeykt/YM2414-LLE.git
 	branch = main
+[submodule "extern/vcss"]
+	path = extern/vcss
+	url = https://github.com/willisblackburn/vcss.git

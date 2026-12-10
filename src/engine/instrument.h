@@ -102,6 +102,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_UPD1771C=65,
   DIV_INS_SID3=66,
   DIV_INS_KLATTSCH=67,
+  DIV_INS_VCSS=68,
   DIV_INS_MAX,
   DIV_INS_NULL
 };
@@ -1068,6 +1069,133 @@ struct DivInstrumentKlattsch {
     formantShift(0) {}
 };
 
+struct DivInstrumentVCSS {
+  // Timbre slot pin: -1 = Auto-allocate hardware slot, 0..11 = fixed slot
+  signed char timbreSlot;
+  unsigned char velocity; // 1..127
+
+  // Oscillator 1 & EG 1
+  unsigned char osc1Wave;    // 0..3 built-in (Sine, Tri, Saw, Square)
+  unsigned char osc1Shape;   // 0..15
+  unsigned char osc1Attack;  // 0..63 (UF4.2)
+  unsigned char osc1Decay;   // 0..63 (UF4.2)
+  unsigned char osc1Sustain; // 0..63 (DUF4.3+8)
+  unsigned char osc1EgMode;  // 0..3 (Gated, One-Shot Rel, Auto-Rel, One-Shot Cut)
+  unsigned char osc1Release; // 0..63 (UF4.2)
+  unsigned char osc1Level;   // 0..63 (DUF4.3+8)
+  unsigned char osc1Mode;    // 0..3 (Sync, One-shot, Random, Free run)
+
+  // Oscillator 2 & EG 2
+  short osc2Detune;          // signed 16-bit (1/32768ths of an octave)
+  signed char osc2Octave;    // -8..+7
+  unsigned char osc2Wave;    // 0..3 built-in
+  unsigned char osc2Shape;   // 0..15
+  unsigned char osc2Attack;  // 0..63
+  unsigned char osc2Decay;   // 0..63
+  unsigned char osc2Sustain; // 0..63
+  unsigned char osc2EgMode;  // 0..3
+  unsigned char osc2Release; // 0..63
+  unsigned char osc2Level;   // 0..63
+  unsigned char osc2Mode;    // 0..3
+
+  // FM, Feedback, Noise, Ring, Options
+  unsigned char fmDepth;     // 0..255
+  unsigned char fbDepth;     // 0..255
+  unsigned char noiseLevel;  // 0..63
+  unsigned char ringLevel;   // 0..63
+  bool hardSync;
+  bool eg2Cycle;
+  bool noiseMode;            // false = 48 kHz, true = Osc 2 rollover
+  bool ringMode;             // false = Osc1*Osc2, true = Osc1*Noise
+
+  // Filter & Drive & EG2 Dest Mask
+  bool filterEnable;
+  unsigned char filterStage;     // 0 = 1st stage, 1 = 2nd stage
+  unsigned char filterType;      // 0..5 (LPF, HPF, BPF, Notch, All-Pass, Peak)
+  unsigned char filterCutoff;    // 0..237
+  unsigned char filterResonance; // 0..255
+  unsigned char filterDrive;     // 0..95 (63 = unity)
+  unsigned char eg2Dest;         // 6-bit mask (bits 0..5)
+
+  // 4-slot Modulation Matrix
+  struct ModSlot {
+    unsigned char src;  // 0..15
+    unsigned char dst;  // 0..15
+    signed char depth;  // -128..+127
+    bool operator==(const ModSlot& other) const {
+      return src==other.src && dst==other.dst && depth==other.depth;
+    }
+    bool operator!=(const ModSlot& other) const {
+      return !(*this==other);
+    }
+    ModSlot():
+      src(0),
+      dst(0),
+      depth(0) {}
+  } mod[4];
+
+  // Optional global LFO initialization (like C64 initFilter)
+  bool initLfo1;
+  bool initLfo2;
+  unsigned char lfo1Wave; // 0..3
+  unsigned char lfo2Wave; // 0..3
+  unsigned short lfo1Rate;
+  unsigned short lfo2Rate;
+
+  void packTimbre(unsigned char out[32]) const;
+  void unpackTimbre(const unsigned char in[32]);
+
+  bool operator==(const DivInstrumentVCSS& other);
+  bool operator!=(const DivInstrumentVCSS& other) {
+    return !(*this==other);
+  }
+  DivInstrumentVCSS():
+    timbreSlot(-1),
+    velocity(127),
+    // Default timbre: Warm Detuned Dual-Saw Lead (vcss_quick_start.md Recipe 1)
+    osc1Wave(2),
+    osc1Shape(0),
+    osc1Attack(55),
+    osc1Decay(40),
+    osc1Sustain(59),
+    osc1EgMode(0),
+    osc1Release(40),
+    osc1Level(63),
+    osc1Mode(0),
+    osc2Detune(109),
+    osc2Octave(0),
+    osc2Wave(2),
+    osc2Shape(0),
+    osc2Attack(55),
+    osc2Decay(40),
+    osc2Sustain(59),
+    osc2EgMode(0),
+    osc2Release(40),
+    osc2Level(55),
+    osc2Mode(0),
+    fmDepth(0),
+    fbDepth(0),
+    noiseLevel(0),
+    ringLevel(0),
+    hardSync(false),
+    eg2Cycle(false),
+    noiseMode(false),
+    ringMode(false),
+    filterEnable(false),
+    filterStage(1),
+    filterType(0),
+    filterCutoff(210),
+    filterResonance(0),
+    filterDrive(63),
+    eg2Dest(0),
+    initLfo1(false),
+    initLfo2(false),
+    lfo1Wave(1),
+    lfo2Wave(0),
+    lfo1Rate(0x0400),
+    lfo2Rate(0x00D0) {}
+};
+
 struct DivInstrumentPOD {
   DivInstrumentType type;
   DivInstrumentFM fm;
@@ -1088,6 +1216,7 @@ struct DivInstrumentPOD {
   DivInstrumentSID2 sid2;
   DivInstrumentSID3 sid3;
   DivInstrumentKlattsch klattsch;
+  DivInstrumentVCSS vcss;
 
   DivInstrumentPOD() :
     type(DIV_INS_FM) {
@@ -1204,6 +1333,7 @@ struct DivInstrument: DivInstrumentPOD {
   void writeFeatureS2(SafeWriter* w);
   void writeFeatureS3(SafeWriter* w);
   void writeFeatureKT(SafeWriter* w);
+  void writeFeatureVC(SafeWriter* w);
 
   void readFeatureNA(SafeReader& reader, short version);
   void readFeatureFM(SafeReader& reader, short version);
@@ -1231,6 +1361,7 @@ struct DivInstrument: DivInstrumentPOD {
   void readFeatureS2(SafeReader& reader, short version);
   void readFeatureS3(SafeReader& reader, short version);
   void readFeatureKT(SafeReader& reader, short version);
+  void readFeatureVC(SafeReader& reader, short version);
 
   DivDataErrors readInsDataOld(SafeReader& reader, short version);
   DivDataErrors readInsDataNew(SafeReader& reader, short version, bool fui, DivSong* song);

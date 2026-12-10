@@ -23,6 +23,7 @@
 #include "misc/cpp/imgui_stdlib.h"
 #include <imgui.h>
 #include <klattsch/banks.hpp>
+#include "vcss_registers.h"
 
 bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& flags, unsigned short& systemChans, bool modifyOnChange, bool fromMenu) {
   bool altered=false;
@@ -2682,6 +2683,57 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       if (altered) {
         e->lockSave([&]() {
           flags.set("bank",bankName);
+        });
+      }
+      break;
+    }
+    case DIV_SYSTEM_VCSS: {
+      supportsCustomRate=false;
+      int masterLeft=flags.getInt("masterLeft",vcss::LEVEL_UNITY);
+      int masterRight=flags.getInt("masterRight",vcss::LEVEL_UNITY);
+      int lfo1Wave=flags.getInt("lfo1Wave",vcss::WAVE_TRIANGLE);
+      int lfo1Rate=flags.getInt("lfo1Rate",0x0400);
+      int lfo2Wave=flags.getInt("lfo2Wave",vcss::WAVE_SINE);
+      int lfo2Rate=flags.getInt("lfo2Rate",0x00D0);
+      int modCtrl[4]={
+        flags.getInt("modCtrl1",0),
+        flags.getInt("modCtrl2",0),
+        flags.getInt("modCtrl3",0),
+        flags.getInt("modCtrl4",0)
+      };
+
+      const char* lfoWaves[4]={_("Sine"),_("Triangle"),_("Sawtooth"),_("Square")};
+
+      ImGui::TextUnformatted(_("Master Output:"));
+      if (ImGui::SliderInt(_("Master Left"),&masterLeft,0,vcss::MIXER_LEVEL_MAX)) altered=true;
+      if (ImGui::SliderInt(_("Master Right"),&masterRight,0,vcss::MIXER_LEVEL_MAX)) altered=true;
+
+      ImGui::Separator();
+      ImGui::TextUnformatted(_("Global LFO Defaults:"));
+      if (ImGui::Combo(_("LFO 1 Waveform"),&lfo1Wave,lfoWaves,4)) altered=true;
+      if (ImGui::SliderInt(_("LFO 1 Rate"),&lfo1Rate,0,0xffff)) altered=true;
+      if (ImGui::Combo(_("LFO 2 Waveform"),&lfo2Wave,lfoWaves,4)) altered=true;
+      if (ImGui::SliderInt(_("LFO 2 Rate"),&lfo2Rate,0,0xffff)) altered=true;
+
+      ImGui::Separator();
+      ImGui::TextUnformatted(_("Global Mod Control Defaults:"));
+      if (ImGui::SliderInt(_("Mod Ctrl 1"),&modCtrl[0],-128,127)) altered=true;
+      if (ImGui::SliderInt(_("Mod Ctrl 2"),&modCtrl[1],-128,127)) altered=true;
+      if (ImGui::SliderInt(_("Mod Ctrl 3"),&modCtrl[2],-128,127)) altered=true;
+      if (ImGui::SliderInt(_("Mod Ctrl 4"),&modCtrl[3],-128,127)) altered=true;
+
+      if (altered) {
+        e->lockSave([&]() {
+          flags.set("masterLeft",masterLeft);
+          flags.set("masterRight",masterRight);
+          flags.set("lfo1Wave",lfo1Wave);
+          flags.set("lfo1Rate",lfo1Rate);
+          flags.set("lfo2Wave",lfo2Wave);
+          flags.set("lfo2Rate",lfo2Rate);
+          flags.set("modCtrl1",modCtrl[0]);
+          flags.set("modCtrl2",modCtrl[1]);
+          flags.set("modCtrl3",modCtrl[2]);
+          flags.set("modCtrl4",modCtrl[3]);
         });
       }
       break;

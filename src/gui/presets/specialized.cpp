@@ -151,5 +151,10 @@ void initSystemPresetsSpecialized(std::vector<FurnaceGUISysCategory>& sysCategor
       CH(DIV_SYSTEM_SUPERVISION, 1.0f, 0, "")
     }
   );
+  ENTRY(
+    _("Astra 83 VCSS"), {
+      CH(DIV_SYSTEM_VCSS, 1.0f, 0, "")
+    }
+  );
   CATEGORY_END;
 }

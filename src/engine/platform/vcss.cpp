@@ -1,0 +1,573 @@
+/**
+ * Furnace Tracker - multi-system chiptune tracker
+ * Copyright (C) 2021-2026 tildearrow and contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+#include "vcss.h"
+#include "../engine.h"
+#include <cstring>
+
+// VCSS linear UQ-4.20 note register: round(f / 192000 * 1048576)
+// DivPitchTable offsets dispatch notes by +60 (+5 octaves), so divider is 1048576 / 32 = 32768.
+#define VCSS_INTERNAL_CLOCK 192000
+#define CHIP_FREQBASE 32768
+
+const char* regCheatSheetVCSS[]={
+  "MasterL", "00",
+  "MasterR", "01",
+  "IRQEn", "02",
+  "IRQStat", "03",
+  "ModCtrl1", "04",
+  "ModCtrl2", "05",
+  "ModCtrl3", "06",
+  "ModCtrl4", "07",
+  "LFO1Wave", "08",
+  "LFO1RateL", "09",
+  "LFO1RateH", "0A",
+  "LFO2Wave", "0B",
+  "LFO2RateL", "0C",
+  "LFO2RateH", "0D",
+  "VoiceN_PitchL", "40+N*8",
+  "VoiceN_PitchH", "41+N*8",
+  "VoiceN_Style", "42+N*8",
+  "VoiceN_Vel", "43+N*8",
+  "VoiceN_Left", "44+N*8",
+  "VoiceN_Right", "45+N*8",
+  "VoiceN_Status", "46+N*8",
+  "VoiceN_Mod", "47+N*8",
+  "TimbreM_Base", "80+M*20",
+  NULL
+};
+
+const char** DivPlatformVCSS::getRegisterSheet() {
+  return regCheatSheetVCSS;
+}
+
+void DivPlatformVCSS::rWrite(uint8_t addr, uint8_t val) {
+  if (skipRegisterWrites) return;
+  synth.write(addr,val);
+  regPool[addr]=synth.read(addr);
+  if (dumpWrites) {
+    addWrite(addr,val);
+  }
+}
+
+void DivPlatformVCSS::rWriteGlobal(vcss::GlobalReg8 reg, uint8_t val) {
+  rWrite(reg.addr,val);
+}
+
+void DivPlatformVCSS::rWriteGlobal(vcss::GlobalReg16 reg, uint16_t val) {
+  rWrite(reg.addr,static_cast<uint8_t>(val&0xFF));
+  rWrite(static_cast<uint8_t>(reg.addr+1),static_cast<uint8_t>((val>>8)&0xFF));
+}
+
+void DivPlatformVCSS::rWriteVoice(uint8_t voice, vcss::VoiceReg8 reg, uint8_t val) {
+  rWrite(vcss::voice_addr(voice,reg),val);
+}
+
+void DivPlatformVCSS::rWriteVoice(uint8_t voice, vcss::VoiceReg16 reg, uint16_t val) {
+  uint8_t base=vcss::voice_addr(voice,reg);
+  rWrite(base,static_cast<uint8_t>(val&0xFF));
+  rWrite(static_cast<uint8_t>(base+1),static_cast<uint8_t>((val>>8)&0xFF));
+}
+
+void DivPlatformVCSS::rWriteTimbre(uint8_t timbre, vcss::TimbreReg8 reg, uint8_t val) {
+  rWrite(vcss::timbre_addr(timbre,reg),val);
+}
+
+void DivPlatformVCSS::updateVoiceLevels(int ch) {
+  if (ch<0 || ch>=vcss::NUM_VOICES) return;
+  if (isMuted[ch]) {
+    rWriteVoice(static_cast<uint8_t>(ch),vcss::VOICE_LEFT_LEVEL_OFFSET,0);
+    rWriteVoice(static_cast<uint8_t>(ch),vcss::VOICE_RIGHT_LEVEL_OFFSET,0);
+    return;
+  }
+  int v=chan[ch].outVol;
+  if (v<0) v=0;
+  if (v>vcss::MIXER_LEVEL_MAX) v=vcss::MIXER_LEVEL_MAX;
+  int left=(v*chan[ch].panL+127)/255;
+  int right=(v*chan[ch].panR+127)/255;
+  if (left>vcss::MIXER_LEVEL_MAX) left=vcss::MIXER_LEVEL_MAX;
+  if (right>vcss::MIXER_LEVEL_MAX) right=vcss::MIXER_LEVEL_MAX;
+  rWriteVoice(static_cast<uint8_t>(ch),vcss::VOICE_LEFT_LEVEL_OFFSET,static_cast<uint8_t>(left));
+  rWriteVoice(static_cast<uint8_t>(ch),vcss::VOICE_RIGHT_LEVEL_OFFSET,static_cast<uint8_t>(right));
+}
+
+void DivPlatformVCSS::updateVoiceStyle(int ch) {
+  if (ch<0 || ch>=vcss::NUM_VOICES) return;
+  uint8_t style=static_cast<uint8_t>(
+    ((chan[ch].portamento&vcss::VOICE_PORTAMENTO_MASK)<<vcss::VOICE_PORTAMENTO_SHIFT) |
+    (chan[ch].timbreSlot&vcss::VOICE_TIMBRE_MASK)
+  );
+  rWriteVoice(static_cast<uint8_t>(ch),vcss::VOICE_TIMBRE_STYLE_OFFSET,style);
+}
+
+int DivPlatformVCSS::allocateTimbreSlot(int ch, const DivInstrumentVCSS& v) {
+  uint8_t packed[vcss::TIMBRE_STRIDE];
+  v.packTimbre(packed);
+
+  int chosen=-1;
+  if (v.timbreSlot>=0 && v.timbreSlot<numTimbres) {
+    chosen=v.timbreSlot;
+  } else {
+    // 1. Reuse an already-loaded slot with identical bytes
+    for (int s=0; s<numTimbres; s++) {
+      if (timbreSlots[s].loaded && memcmp(timbreSlots[s].bytes,packed,vcss::TIMBRE_STRIDE)==0) {
+        chosen=s;
+        break;
+      }
+    }
+
+    // 2. Otherwise pick an idle slot (preferring this channel's current slot if unused by other active voices)
+    if (chosen<0) {
+      bool slotBusy[MAX_TIMBRES];
+      for (int s=0; s<numTimbres; s++) slotBusy[s]=false;
+      for (int voice=0; voice<vcss::NUM_VOICES; voice++) {
+        if (voice==ch) continue;
+        if (chan[voice].active || synth.get_voice_eg1_stage(static_cast<uint8_t>(voice))!=0) {
+          int vs=chan[voice].timbreSlot;
+          if (vs>=0 && vs<numTimbres) slotBusy[vs]=true;
+        }
+      }
+
+      if (chan[ch].timbreSlot>=0 && chan[ch].timbreSlot<numTimbres && !slotBusy[chan[ch].timbreSlot]) {
+        chosen=chan[ch].timbreSlot;
+      } else {
+        uint64_t oldestSeq=~uint64_t(0);
+        for (int s=0; s<numTimbres; s++) {
+          if (!slotBusy[s]) {
+            if (!timbreSlots[s].loaded) {
+              chosen=s;
+              break;
+            }
+            if (timbreSlots[s].lastUsedSeq<oldestSeq) {
+              oldestSeq=timbreSlots[s].lastUsedSeq;
+              chosen=s;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Fallback: evict least-recently-used hardware slot
+    if (chosen<0) {
+      uint64_t oldestSeq=~uint64_t(0);
+      chosen=0;
+      for (int s=0; s<numTimbres; s++) {
+        if (timbreSlots[s].lastUsedSeq<oldestSeq) {
+          oldestSeq=timbreSlots[s].lastUsedSeq;
+          chosen=s;
+        }
+      }
+    }
+  }
+
+  for (uint8_t off=0; off<vcss::TIMBRE_STRIDE; off++) {
+    if (!timbreSlots[chosen].loaded || timbreSlots[chosen].bytes[off]!=packed[off]) {
+      rWrite(vcss::timbre_addr(static_cast<uint8_t>(chosen),off),packed[off]);
+      timbreSlots[chosen].bytes[off]=packed[off];
+    }
+  }
+  timbreSlots[chosen].loaded=true;
+  timbreSlots[chosen].lastUsedSeq=++timbreAllocSeq;
+  chan[ch].timbreSlot=chosen;
+  updateVoiceStyle(ch);
+  return chosen;
+}
+
+void DivPlatformVCSS::applyInstrument(int ch, DivInstrument* ins) {
+  DivInstrumentVCSS profile;
+  if (ins!=NULL && ins->type==DIV_INS_VCSS) {
+    profile=ins->vcss;
+  }
+  allocateTimbreSlot(ch,profile);
+  chan[ch].velocity=(profile.velocity>0)?(profile.velocity&vcss::VOICE_VELOCITY_MASK):127;
+
+  if (profile.initLfo1) {
+    rWriteGlobal(vcss::GLOBAL_LFO1_WAVE_ADDR,profile.lfo1Wave&vcss::LFO_WAVE_MASK);
+    rWriteGlobal(vcss::GLOBAL_LFO1_RATE_ADDR,profile.lfo1Rate);
+  }
+  if (profile.initLfo2) {
+    rWriteGlobal(vcss::GLOBAL_LFO2_WAVE_ADDR,profile.lfo2Wave&vcss::LFO_WAVE_MASK);
+    rWriteGlobal(vcss::GLOBAL_LFO2_RATE_ADDR,profile.lfo2Rate);
+  }
+}
+
+void DivPlatformVCSS::acquire(short** buf, size_t len) {
+  for (int v=0; v<vcss::NUM_VOICES; v++) {
+    oscBuf[v]->begin(len);
+  }
+
+  for (size_t i=0; i<len; i++) {
+    VcssMixer::StereoSample s=synth.step_frame();
+    buf[0][i]=s.left;
+    buf[1][i]=s.right;
+
+    for (int v=0; v<vcss::NUM_VOICES; v++) {
+      if (isMuted[v]) {
+        oscBuf[v]->putSample(i,0);
+      } else {
+        const auto& vs=synth.get_voice_samples(static_cast<uint8_t>(v));
+        int32_t avg=(static_cast<int32_t>(vs[0])+vs[1]+vs[2]+vs[3])>>2;
+        oscBuf[v]->putSample(i,static_cast<short>(avg));
+      }
+    }
+  }
+
+  // Keep live voice status registers reflected in regPool for Register View
+  for (uint8_t v=0; v<vcss::NUM_VOICES; v++) {
+    uint8_t statAddr=vcss::voice_addr(v,vcss::VOICE_STATUS_OFFSET);
+    regPool[statAddr]=synth.read(statAddr);
+  }
+
+  for (int v=0; v<vcss::NUM_VOICES; v++) {
+    oscBuf[v]->end(len);
+  }
+}
+
+void DivPlatformVCSS::tick(bool sysTick) {
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    chan[i].std.next();
+
+    if (chan[i].std.vol.had) {
+      chan[i].outVol=VOL_SCALE_LINEAR(chan[i].vol&0x7f,MIN(vcss::MIXER_LEVEL_MAX,chan[i].std.vol.val),vcss::MIXER_LEVEL_MAX);
+      updateVoiceLevels(i);
+    }
+
+    if (NEW_ARP_STRAT) {
+      chan[i].handleArp();
+    } else if (chan[i].std.arp.had) {
+      if (!chan[i].inPorta) {
+        chan[i].baseFreq=chan[i].calcBaseFreq(parent->calcArp(chan[i].note,chan[i].std.arp.val));
+      }
+      chan[i].freqChanged=true;
+    }
+
+    if (chan[i].std.pitch.had) {
+      if (chan[i].std.pitch.mode) {
+        chan[i].pitch2+=chan[i].std.pitch.val;
+        CLAMP_VAR(chan[i].pitch2,-65535,65535);
+      } else {
+        chan[i].pitch2=chan[i].std.pitch.val;
+      }
+      chan[i].freqChanged=true;
+    }
+
+    if (chan[i].std.panL.had || chan[i].std.panR.had) {
+      if (chan[i].std.panL.had) chan[i].panL=static_cast<unsigned char>(CLAMP(chan[i].std.panL.val,0,255));
+      if (chan[i].std.panR.had) chan[i].panR=static_cast<unsigned char>(CLAMP(chan[i].std.panR.val,0,255));
+      updateVoiceLevels(i);
+    }
+
+    if (chan[i].freqChanged || chan[i].pendingNoteOn || chan[i].pendingLegato) {
+      chan[i].freq=chan[i].calcFreq();
+      if (chan[i].freq<0) chan[i].freq=0;
+      if (chan[i].freq>0xffff) chan[i].freq=0xffff;
+      rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_PITCH_OFFSET,static_cast<uint16_t>(chan[i].freq));
+      chan[i].freqChanged=false;
+
+      if (chan[i].pendingNoteOn) {
+        rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_VELOCITY_OFFSET,chan[i].velocity&vcss::VOICE_VELOCITY_MASK);
+        chan[i].pendingNoteOn=false;
+        chan[i].pendingLegato=false;
+      } else if (chan[i].active) {
+        // Commit pitch update smoothly without restarting active envelopes
+        rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_VELOCITY_OFFSET,static_cast<uint8_t>(vcss::VOICE_LEGATO_BIT|(chan[i].velocity&vcss::VOICE_VELOCITY_MASK)));
+        chan[i].pendingLegato=false;
+      }
+    }
+
+    if (chan[i].pendingNoteOff) {
+      rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_VELOCITY_OFFSET,0);
+      chan[i].pendingNoteOff=false;
+    }
+  }
+}
+
+int DivPlatformVCSS::dispatch(DivCommand c) {
+  if (c.chan<0 || c.chan>=vcss::NUM_VOICES) return 0;
+
+  switch (c.cmd) {
+    case DIV_CMD_NOTE_ON: {
+      DivInstrument* ins=parent->getIns(chan[c.chan].ins,DIV_INS_VCSS);
+      if (c.value!=DIV_NOTE_NULL) {
+        chan[c.chan].baseFreq=chan[c.chan].calcBaseFreq(c.value);
+        chan[c.chan].freqChanged=true;
+        chan[c.chan].note=c.value;
+      }
+      chan[c.chan].active=true;
+      chan[c.chan].keyOn=true;
+      chan[c.chan].pendingNoteOn=true;
+      chan[c.chan].pendingNoteOff=false;
+      chan[c.chan].macroInit(ins);
+      if (!chan[c.chan].std.vol.will) {
+        chan[c.chan].outVol=chan[c.chan].vol;
+      }
+      applyInstrument(c.chan,ins);
+      updateVoiceLevels(c.chan);
+      chan[c.chan].insChanged=false;
+      break;
+    }
+    case DIV_CMD_NOTE_OFF:
+    case DIV_CMD_NOTE_OFF_ENV:
+      chan[c.chan].active=false;
+      chan[c.chan].keyOff=true;
+      chan[c.chan].pendingNoteOn=false;
+      chan[c.chan].pendingNoteOff=true;
+      chan[c.chan].macroInit(NULL);
+      break;
+    case DIV_CMD_ENV_RELEASE:
+      chan[c.chan].std.release();
+      break;
+    case DIV_CMD_INSTRUMENT:
+      if (chan[c.chan].ins!=c.value || c.value2==1) {
+        chan[c.chan].ins=c.value;
+        chan[c.chan].insChanged=true;
+      }
+      break;
+    case DIV_CMD_VOLUME:
+      if (chan[c.chan].vol!=c.value) {
+        chan[c.chan].vol=CLAMP(c.value,0,vcss::MIXER_LEVEL_MAX);
+        if (!chan[c.chan].std.vol.has) {
+          chan[c.chan].outVol=chan[c.chan].vol;
+          updateVoiceLevels(c.chan);
+        }
+      }
+      break;
+    case DIV_CMD_GET_VOLUME:
+      return chan[c.chan].vol;
+    case DIV_CMD_GET_VOLMAX:
+      return vcss::MIXER_LEVEL_MAX;
+    case DIV_CMD_PANNING:
+      chan[c.chan].panL=static_cast<unsigned char>(CLAMP(c.value,0,255));
+      chan[c.chan].panR=static_cast<unsigned char>(CLAMP(c.value2,0,255));
+      updateVoiceLevels(c.chan);
+      break;
+    case DIV_CMD_PITCH:
+      chan[c.chan].pitch=c.value;
+      chan[c.chan].freqChanged=true;
+      break;
+    case DIV_CMD_NOTE_PORTA: {
+      int destFreq=chan[c.chan].calcBaseFreq(c.value2);
+      bool return2=false;
+      if (destFreq>chan[c.chan].baseFreq) {
+        chan[c.chan].baseFreq+=c.value;
+        if (chan[c.chan].baseFreq>=destFreq) {
+          chan[c.chan].baseFreq=destFreq;
+          return2=true;
+        }
+      } else {
+        chan[c.chan].baseFreq-=c.value;
+        if (chan[c.chan].baseFreq<=destFreq) {
+          chan[c.chan].baseFreq=destFreq;
+          return2=true;
+        }
+      }
+      chan[c.chan].freqChanged=true;
+      if (return2) {
+        chan[c.chan].inPorta=false;
+        return 2;
+      }
+      break;
+    }
+    case DIV_CMD_LEGATO:
+      chan[c.chan].baseFreq=chan[c.chan].calcBaseFreq(c.value+((HACKY_LEGATO_MESS)?(chan[c.chan].std.arp.val):(0)));
+      chan[c.chan].freqChanged=true;
+      chan[c.chan].note=c.value;
+      chan[c.chan].pendingLegato=true;
+      break;
+    case DIV_CMD_PRE_PORTA:
+      if (chan[c.chan].active && c.value2) {
+        if (parent->song.compatFlags.resetMacroOnPorta) chan[c.chan].macroInit(parent->getIns(chan[c.chan].ins,DIV_INS_VCSS));
+      }
+      chan[c.chan].inPorta=c.value;
+      break;
+    default:
+      break;
+  }
+  return 1;
+}
+
+void DivPlatformVCSS::muteChannel(int ch, bool mute) {
+  if (ch<0 || ch>=vcss::NUM_VOICES) return;
+  isMuted[ch]=mute;
+  updateVoiceLevels(ch);
+}
+
+int DivPlatformVCSS::getOutputCount() {
+  return 2;
+}
+
+bool DivPlatformVCSS::hasSoftPan(int ch) {
+  return true;
+}
+
+unsigned short DivPlatformVCSS::getPan(int ch) {
+  if (ch<0 || ch>=vcss::NUM_VOICES) return 0xffff;
+  return (static_cast<unsigned short>(chan[ch].panL)<<8)|chan[ch].panR;
+}
+
+SharedChannel* DivPlatformVCSS::getChanState(int ch) {
+  return &chan[ch];
+}
+
+DivDispatchOscBuffer* DivPlatformVCSS::getOscBuffer(int ch) {
+  return oscBuf[ch];
+}
+
+unsigned char* DivPlatformVCSS::getRegisterPool() {
+  return regPool;
+}
+
+int DivPlatformVCSS::getRegisterPoolSize() {
+  return vcss::REG_COUNT;
+}
+
+void DivPlatformVCSS::notifyInsChange(int ins) {
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    if (chan[i].ins==ins) {
+      chan[i].insChanged=true;
+    }
+  }
+}
+
+void DivPlatformVCSS::notifyInsDeletion(void* ins) {
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    chan[i].std.notifyInsDeletion((DivInstrument*)ins);
+  }
+}
+
+void DivPlatformVCSS::notifyPitchTable(int sample) {
+  pitchTable.init(parent->song.tuning,chipClock,CHIP_FREQBASE,0xffff,false,parent->song.compatFlags.linearPitch);
+}
+
+unsigned int DivPlatformVCSS::getMaxFreq(int ch) {
+  return 0xffff;
+}
+
+void DivPlatformVCSS::poke(unsigned int addr, unsigned short val) {
+  rWrite(static_cast<uint8_t>(addr&0xFF),static_cast<uint8_t>(val&0xFF));
+}
+
+void DivPlatformVCSS::poke(std::vector<DivRegWrite>& wlist) {
+  for (DivRegWrite& i: wlist) {
+    rWrite(static_cast<uint8_t>(i.addr&0xFF),static_cast<uint8_t>(i.val&0xFF));
+  }
+}
+
+void DivPlatformVCSS::forceIns() {
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    chan[i].insChanged=true;
+    updateVoiceLevels(i);
+    updateVoiceStyle(i);
+  }
+}
+
+void DivPlatformVCSS::setFlags(const DivConfig& flags) {
+  chipClock=VCSS_INTERNAL_CLOCK;
+  rate=vcss::SAMPLE_RATE;
+
+  cfgMasterLeft=static_cast<unsigned char>(CLAMP(flags.getInt("masterLeft",vcss::LEVEL_UNITY),0,vcss::MIXER_LEVEL_MAX));
+  cfgMasterRight=static_cast<unsigned char>(CLAMP(flags.getInt("masterRight",vcss::LEVEL_UNITY),0,vcss::MIXER_LEVEL_MAX));
+  cfgLfo1Wave=static_cast<unsigned char>(flags.getInt("lfo1Wave",vcss::WAVE_TRIANGLE)&vcss::LFO_WAVE_MASK);
+  cfgLfo1Rate=static_cast<unsigned short>(CLAMP(flags.getInt("lfo1Rate",0x0400),0,0xffff));
+  cfgLfo2Wave=static_cast<unsigned char>(flags.getInt("lfo2Wave",vcss::WAVE_SINE)&vcss::LFO_WAVE_MASK);
+  cfgLfo2Rate=static_cast<unsigned short>(CLAMP(flags.getInt("lfo2Rate",0x00D0),0,0xffff));
+  cfgModCtrl[0]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl1",0),-128,127));
+  cfgModCtrl[1]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl2",0),-128,127));
+  cfgModCtrl[2]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl3",0),-128,127));
+  cfgModCtrl[3]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl4",0),-128,127));
+
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    oscBuf[i]->setRate(rate);
+  }
+
+  notifyPitchTable();
+}
+
+void DivPlatformVCSS::reset() {
+  synth.reset();
+  memset(regPool,0,sizeof(regPool));
+  timbreAllocSeq=0;
+  for (int s=0; s<MAX_TIMBRES; s++) {
+    timbreSlots[s]=TimbreSlotState();
+  }
+
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    chan[i]=DivPlatformVCSS::Channel(parent->song.compatFlags.linearPitch);
+    chan[i].std.setEngine(parent);
+    chan[i].pitchTable=&pitchTable;
+    chan[i].vol=vcss::LEVEL_UNITY;
+    chan[i].outVol=vcss::LEVEL_UNITY;
+  }
+
+  // Initialize global registers from chip config
+  rWriteGlobal(vcss::GLOBAL_MASTER_LEFT_ADDR,cfgMasterLeft);
+  rWriteGlobal(vcss::GLOBAL_MASTER_RIGHT_ADDR,cfgMasterRight);
+  rWriteGlobal(vcss::GLOBAL_MOD_CONTROL1_ADDR,static_cast<uint8_t>(cfgModCtrl[0]));
+  rWriteGlobal(vcss::GLOBAL_MOD_CONTROL2_ADDR,static_cast<uint8_t>(cfgModCtrl[1]));
+  rWriteGlobal(vcss::GLOBAL_MOD_CONTROL3_ADDR,static_cast<uint8_t>(cfgModCtrl[2]));
+  rWriteGlobal(vcss::GLOBAL_MOD_CONTROL4_ADDR,static_cast<uint8_t>(cfgModCtrl[3]));
+  rWriteGlobal(vcss::GLOBAL_LFO1_WAVE_ADDR,cfgLfo1Wave);
+  rWriteGlobal(vcss::GLOBAL_LFO1_RATE_ADDR,cfgLfo1Rate);
+  rWriteGlobal(vcss::GLOBAL_LFO2_WAVE_ADDR,cfgLfo2Wave);
+  rWriteGlobal(vcss::GLOBAL_LFO2_RATE_ADDR,cfgLfo2Rate);
+
+  // Preload Timbre 0 with default Warm Saw Lead timbre
+  DivInstrumentVCSS defaultTimbre;
+  uint8_t packed[vcss::TIMBRE_STRIDE];
+  defaultTimbre.packTimbre(packed);
+  for (uint8_t off=0; off<vcss::TIMBRE_STRIDE; off++) {
+    rWrite(vcss::timbre_addr(0,off),packed[off]);
+    timbreSlots[0].bytes[off]=packed[off];
+  }
+  timbreSlots[0].loaded=true;
+  timbreSlots[0].lastUsedSeq=++timbreAllocSeq;
+
+  // Initialize per-voice mix levels & styles
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    updateVoiceStyle(i);
+    updateVoiceLevels(i);
+    rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_MOD_OFFSET,0);
+  }
+}
+
+int DivPlatformVCSS::init(DivEngine* p, int channels, int sugRate, const DivConfig& flags) {
+  parent=p;
+  dumpWrites=false;
+  skipRegisterWrites=false;
+  numTimbres=vcss::NUM_TIMBRES;
+  timbreAllocSeq=0;
+
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    isMuted[i]=false;
+    oscBuf[i]=new DivDispatchOscBuffer;
+  }
+
+  setFlags(flags);
+  reset();
+  return vcss::NUM_VOICES;
+}
+
+void DivPlatformVCSS::quit() {
+  for (int i=0; i<vcss::NUM_VOICES; i++) {
+    delete oscBuf[i];
+  }
+}
+
+DivPlatformVCSS::~DivPlatformVCSS() {
+}

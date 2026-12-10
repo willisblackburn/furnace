@@ -1348,5 +1348,10 @@ void initSystemPresetsComputers(std::vector<FurnaceGUISysCategory>& sysCategorie
       )
     }
   );
+  ENTRY(
+    _("Astra 83 VCSS"), {
+      CH(DIV_SYSTEM_VCSS, 1.0f, 0, "")
+    }
+  );
   CATEGORY_END;
 }

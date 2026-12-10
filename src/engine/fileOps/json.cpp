@@ -321,6 +321,7 @@ JSON serializeInstrument(DivInstrument* ins) {
   bool featureS2=false;
   bool featureS3=false;
   bool featureKT=false;
+  bool featureVC=false;
   switch (ins->type) {
     case DIV_INS_FM: featureFM=true; break;
     case DIV_INS_GB:
@@ -441,6 +442,9 @@ JSON serializeInstrument(DivInstrument* ins) {
       break;
     case DIV_INS_KLATTSCH:
       featureKT=true;
+      break;
+    case DIV_INS_VCSS:
+      featureVC=true;
       break;
     case DIV_INS_STD:
     case DIV_INS_TIA:
@@ -906,6 +910,23 @@ JSON serializeInstrument(DivInstrument* ins) {
     SET_VALUE(klattsch,bandwidth);
     SET_VALUE(klattsch,formantShift);
     json["klattsch"]=klattsch;
+  }
+  if (featureVC) {
+    JSON vcss;
+    unsigned char packed[32];
+    ins->vcss.packTimbre(packed);
+    vcss["timbreSlot"]=ins->vcss.timbreSlot;
+    vcss["velocity"]=ins->vcss.velocity;
+    vcss["initLfo1"]=ins->vcss.initLfo1;
+    vcss["initLfo2"]=ins->vcss.initLfo2;
+    vcss["lfo1Wave"]=ins->vcss.lfo1Wave;
+    vcss["lfo2Wave"]=ins->vcss.lfo2Wave;
+    vcss["lfo1Rate"]=ins->vcss.lfo1Rate;
+    vcss["lfo2Rate"]=ins->vcss.lfo2Rate;
+    JSON raw=JSON::array();
+    for (int i=0; i<32; i++) raw.push_back(packed[i]);
+    vcss["timbreBytes"]=raw;
+    json["vcss"]=vcss;
   }
 
   return json;

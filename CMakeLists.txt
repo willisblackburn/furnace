@@ -294,6 +294,7 @@ add_subdirectory(extern/opus EXCLUDE_FROM_ALL)
 set(KLATTSCH_BUILD_TEXT_COMPILER OFF CACHE BOOL "Build the Klattsch text-to-phoneme compiler" FORCE)
 add_subdirectory(extern/klattsch-cpp EXCLUDE_FROM_ALL)
 list(APPEND DEPENDENCIES_LIBRARIES klattsch::klattsch)
+list(APPEND DEPENDENCIES_INCLUDE_DIRS extern/vcss)
 
 if (USE_SNDFILE)
   list(APPEND DEPENDENCIES_DEFINES HAVE_SNDFILE)
@@ -919,6 +920,7 @@ src/engine/platform/gbaminmod.cpp
 src/engine/platform/nds.cpp
 src/engine/platform/bifurcator.cpp
 src/engine/platform/klattsch.cpp
+src/engine/platform/vcss.cpp
 src/engine/platform/sid2.cpp
 src/engine/platform/sid3.cpp
 src/engine/platform/multipcm.cpp
@@ -1007,6 +1009,7 @@ src/gui/insEdit/gb.cpp
 src/gui/insEdit/k007232.cpp
 src/gui/insEdit/k053260.cpp
 src/gui/insEdit/klattsch.cpp
+src/gui/insEdit/vcss.cpp
 src/gui/insEdit/mikey.cpp
 src/gui/insEdit/msm5232.cpp
 src/gui/insEdit/msm6258.cpp
