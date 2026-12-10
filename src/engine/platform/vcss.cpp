@@ -696,9 +696,35 @@ int DivPlatformVCSS::getRegisterPoolSize() {
 }
 
 void DivPlatformVCSS::notifyInsChange(int ins) {
+  DivInstrument* inst=parent->getIns(ins,DIV_INS_VCSS);
+  bool updatedSlots[MAX_TIMBRES];
+  for (int s=0; s<numTimbres; s++) updatedSlots[s]=false;
   for (int i=0; i<vcss::NUM_VOICES; i++) {
     if (chan[i].ins==ins) {
       chan[i].insChanged=true;
+      if (inst!=NULL && inst->type==DIV_INS_VCSS) {
+        int slot=chan[i].timbreSlot;
+        if (slot>=0 && slot<numTimbres && !updatedSlots[slot]) {
+          uint8_t packed[vcss::TIMBRE_STRIDE];
+          inst->vcss.packTimbre(packed);
+          for (uint8_t off=0; off<vcss::TIMBRE_STRIDE; off++) {
+            if (!timbreSlots[slot].loaded || timbreSlots[slot].bytes[off]!=packed[off]) {
+              rWrite(vcss::timbre_addr(static_cast<uint8_t>(slot),off),packed[off]);
+              timbreSlots[slot].bytes[off]=packed[off];
+            }
+          }
+          timbreSlots[slot].loaded=true;
+          updatedSlots[slot]=true;
+        }
+        if (inst->vcss.initLfo1) {
+          rWriteGlobal(vcss::GLOBAL_LFO1_WAVE_ADDR,inst->vcss.lfo1Wave&vcss::LFO_WAVE_MASK);
+          rWriteGlobal(vcss::GLOBAL_LFO1_RATE_ADDR,inst->vcss.lfo1Rate);
+        }
+        if (inst->vcss.initLfo2) {
+          rWriteGlobal(vcss::GLOBAL_LFO2_WAVE_ADDR,inst->vcss.lfo2Wave&vcss::LFO_WAVE_MASK);
+          rWriteGlobal(vcss::GLOBAL_LFO2_RATE_ADDR,inst->vcss.lfo2Rate);
+        }
+      }
     }
   }
 }
