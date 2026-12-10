@@ -55,6 +55,8 @@ some systems have alternate chips, such as the Sega Genesis having a YM2612 or Y
 <!-- -->
 - **Commander X16 (VERA only)**: [VERA](vera.md)
 <!-- -->
+- **Astra 83**: [VCSS](vcss.md)
+<!-- -->
 - and many, many more!
 
 
@@ -113,6 +115,7 @@ this is the full list of chips that Furnace supports.
 - [T6W28](t6w28.md)
 - [TED](ted.md)
 - [TIA](tia.md)
+- [VCSS](vcss.md)
 - [VERA](vera.md)
 - [VIC](vic20.md)
 - [Virtual Boy](virtual-boy.md)

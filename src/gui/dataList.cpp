@@ -224,6 +224,11 @@ void FurnaceGUI::insListItem(int i, int dir, int asset) {
       if (ImGui::MenuItem(_("save"))) {
         doAction(GUI_ACTION_INS_LIST_SAVE);
       }
+      if (curIns>=0 && curIns<(int)e->song.ins.size() && e->song.ins[curIns]->type==DIV_INS_VCSS) {
+        if (ImGui::MenuItem(_("save (.snd raw 32B)"))) {
+          openFileDialog(GUI_FILE_INS_SAVE_VCSS);
+        }
+      }
       if (ImGui::MenuItem(_("save (.dmp)"))) {
         doAction(GUI_ACTION_INS_LIST_SAVE_DMP);
       }
@@ -517,6 +522,11 @@ void FurnaceGUI::drawInsList(bool asChild) {
     }
     if (ImGui::BeginPopupContextItem("InsSaveFormats",ImGuiMouseButton_Right)) {
       if (settings.unifiedDataView) {
+        if (curIns>=0 && curIns<(int)e->song.ins.size() && e->song.ins[curIns]->type==DIV_INS_VCSS) {
+          if (ImGui::MenuItem(_("save instrument as .snd (raw 32B)..."))) {
+            openFileDialog(GUI_FILE_INS_SAVE_VCSS);
+          }
+        }
         if (ImGui::MenuItem(_("save instrument as .dmp..."))) {
           doAction(GUI_ACTION_INS_LIST_SAVE_DMP);
         }
@@ -548,6 +558,11 @@ void FurnaceGUI::drawInsList(bool asChild) {
           doAction(GUI_ACTION_SAMPLE_LIST_SAVE_ALL);
         }
       } else {
+        if (curIns>=0 && curIns<(int)e->song.ins.size() && e->song.ins[curIns]->type==DIV_INS_VCSS) {
+          if (ImGui::MenuItem(_("save as .snd (raw 32B)..."))) {
+            openFileDialog(GUI_FILE_INS_SAVE_VCSS);
+          }
+        }
         if (ImGui::MenuItem(_("save as .dmp..."))) {
           doAction(GUI_ACTION_INS_LIST_SAVE_DMP);
         }

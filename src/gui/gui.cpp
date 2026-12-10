@@ -2263,8 +2263,9 @@ void FurnaceGUI::openFileDialog(FurnaceGUIFileDialogs type) {
       if (!dirExists(workingDirIns)) workingDirIns=getHomeDir();
       hasOpened=fileDialog->openLoad(
         _("Load Instrument"),
-        {_("all compatible files"), "*.fui *.dmp *.tfi *.vgi *.eif *.s3i *.sbi *.opli *.opni *.y12 *.bnk *.ff *.gyb *.opm *.wopl *.wopn",
+        {_("all compatible files"), "*.fui *.snd *.dmp *.tfi *.vgi *.eif *.s3i *.sbi *.opli *.opni *.y12 *.bnk *.ff *.gyb *.opm *.wopl *.wopn",
          _("Furnace instrument"), "*.fui",
+         _("VCSS raw patch / bank"), "*.snd",
          _("DefleMask preset"), "*.dmp",
          _("TFM Music Maker instrument"), "*.tfi",
          _("VGM Music Maker instrument"), "*.vgi",
@@ -2327,6 +2328,16 @@ void FurnaceGUI::openFileDialog(FurnaceGUIFileDialogs type) {
       hasOpened=fileDialog->openSave(
         _("Save Instrument"),
         {_("DefleMask preset"), "*.dmp"},
+        workingDirIns,
+        dpiScale,
+        (settings.autoFillSave)?e->getIns(curIns)->name:""
+      );
+      break;
+    case GUI_FILE_INS_SAVE_VCSS:
+      if (!dirExists(workingDirIns)) workingDirIns=getHomeDir();
+      hasOpened=fileDialog->openSave(
+        _("Save VCSS Raw Patch (32 bytes)"),
+        {_("VCSS raw patch"), "*.snd"},
         workingDirIns,
         dpiScale,
         (settings.autoFillSave)?e->getIns(curIns)->name:""
@@ -6070,6 +6081,7 @@ bool FurnaceGUI::loop() {
         case GUI_FILE_INS_OPEN_REPLACE:
         case GUI_FILE_INS_SAVE:
         case GUI_FILE_INS_SAVE_DMP:
+        case GUI_FILE_INS_SAVE_VCSS:
         case GUI_FILE_INS_SAVE_ALL:
           workingDirIns=fileDialog->getPath()+DIR_SEPARATOR_STR;
           break;
@@ -6197,6 +6209,9 @@ bool FurnaceGUI::loop() {
           }
           if (curFileDialog==GUI_FILE_INS_SAVE_DMP) {
             checkExtension(".dmp");
+          }
+          if (curFileDialog==GUI_FILE_INS_SAVE_VCSS) {
+            checkExtension(".snd");
           }
           if (curFileDialog==GUI_FILE_WAVE_SAVE) {
             checkExtension(".fuw");
@@ -6331,6 +6346,15 @@ bool FurnaceGUI::loop() {
               if (curIns>=0 && curIns<(int)e->song.ins.size()) {
                 if (!e->song.ins[curIns]->saveDMP(copyOfName.c_str())) {
                   showError(_("error while saving instrument! only the following instrument types are supported:\n- FM (OPN)\n- SN76489/Sega PSG\n- Game Boy\n- PC Engine\n- NES\n- C64\n- FM (OPLL)\n- FDS"));
+                } else {
+                  pushRecentSys(copyOfName.c_str());
+                }
+              }
+              break;
+            case GUI_FILE_INS_SAVE_VCSS:
+              if (curIns>=0 && curIns<(int)e->song.ins.size()) {
+                if (!e->song.ins[curIns]->saveVCSS(copyOfName.c_str())) {
+                  showError(_("error while saving VCSS patch! only VCSS instruments can be saved as raw .snd."));
                 } else {
                   pushRecentSys(copyOfName.c_str());
                 }

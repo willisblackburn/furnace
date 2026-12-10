@@ -77,6 +77,7 @@ the following instrument types are available:
 - [T6W28](t6w28.md) - for use with Toshiba T6W28 PSG sound source.
 - [TED](ted.md) - for use with Commodore Plus/4 and Commodore 16's TED chip.
 - [TIA](tia.md) - for use with Atari 2600 chip.
+- [VCSS](vcss.md) - for use with Astra 83 VCSS synthesizer.
 - [VERA](vera.md) - for use with Commander X16 VERA.
 - [VIC](vic.md) - for use with VIC-20 sound chip.
 - [Virtual Boy](virtual-boy.md) - for use with Virtual Boy.

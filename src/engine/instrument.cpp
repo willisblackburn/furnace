@@ -4883,6 +4883,26 @@ bool DivInstrument::saveDMP(const char* path) {
   return true;
 }
 
+bool DivInstrument::saveVCSS(const char* path) {
+  if (type!=DIV_INS_VCSS) {
+    return false;
+  }
+
+  unsigned char packed[32];
+  vcss.packTimbre(packed);
+
+  FILE* outFile=ps_fopen(path,"wb");
+  if (outFile==NULL) {
+    logE("could not save VCSS patch: %s!",strerror(errno));
+    return false;
+  }
+  if (fwrite(packed,1,sizeof(packed),outFile)!=sizeof(packed)) {
+    logW("did not write entire VCSS patch!");
+  }
+  fclose(outFile);
+  return true;
+}
+
 DivInstrument::~DivInstrument() {
   // free undoHist/redoHist
   while (!undoHist.empty()) {

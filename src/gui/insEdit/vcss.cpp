@@ -19,10 +19,14 @@
 
 #include "insEditCommon.h"
 #include "../intConst.h"
+#include "IconsFontAwesome4.h"
+#include "misc/cpp/imgui_stdlib.h"
 #include "vcss_control_latch.h"
 #include "vcss_float_to_fixed.h"
 #include "vcss_registers.h"
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 
 namespace {
 
@@ -550,6 +554,268 @@ void drawVcssFilterPreview(
   dl->AddLine(ImVec2(fcX,yTop),ImVec2(fcX,yBot),ImGui::GetColorU32(ImGuiCol_TextDisabled,0.55f),1.0f);
 }
 
+String vcssSanitizeLabel(const String& name) {
+  String out;
+  bool lastUnderscore=false;
+  for (size_t i=0; i<name.size(); i++) {
+    unsigned char c=(unsigned char)name[i];
+    if (std::isalnum(c)) {
+      out+=(char)std::tolower(c);
+      lastUnderscore=false;
+    } else if (!out.empty() && !lastUnderscore) {
+      out+='_';
+      lastUnderscore=true;
+    }
+  }
+  while (!out.empty() && out.back()=='_') {
+    out.pop_back();
+  }
+  if (out.empty()) {
+    return "vcss_patch";
+  }
+  if (std::isdigit((unsigned char)out[0])) {
+    out="vcss_"+out;
+  }
+  return out;
+}
+
+String vcssFormatHex(const unsigned char packed[32]) {
+  String out;
+  for (int i=0; i<32; i++) {
+    if (i>0) out+=' ';
+    out+=fmt::sprintf("%02X",packed[i]);
+  }
+  return out;
+}
+
+String vcssFormatCa65(const unsigned char packed[32], const String& insName) {
+  String label=vcssSanitizeLabel(insName);
+  String out;
+  out+=fmt::sprintf("%s:\n",label.c_str());
+  out+=fmt::sprintf(
+    "    .byte $%02X, $%02X, $%02X, $%02X, $%02X, $%02X          ; +0..5:   Osc 1 (wave/shape, A, D, S, R, level)\n",
+    packed[0],packed[1],packed[2],packed[3],packed[4],packed[5]
+  );
+  out+=fmt::sprintf(
+    "    .byte $%02X, $%02X, $%02X, $%02X, $%02X, $%02X, $%02X, $%02X ; +6..13:  Osc 2 (detune L/H, wave/shape, A, D, S, R, level)\n",
+    packed[6],packed[7],packed[8],packed[9],packed[10],packed[11],packed[12],packed[13]
+  );
+  out+=fmt::sprintf(
+    "    .byte $%02X, $%02X, $%02X, $%02X, $%02X                ; +14..18: FM, feedback, noise, ring, options\n",
+    packed[14],packed[15],packed[16],packed[17],packed[18]
+  );
+  out+=fmt::sprintf(
+    "    .byte $%02X, $%02X, $%02X, $%02X, $%02X                ; +19..23: Filter (mode, cutoff, res, drive), EG2 dest\n",
+    packed[19],packed[20],packed[21],packed[22],packed[23]
+  );
+  out+=fmt::sprintf(
+    "    .byte $%02X, $%02X, $%02X, $%02X, $%02X, $%02X, $%02X, $%02X ; +24..31: Mod matrix slots 1..4 (route, depth)\n",
+    packed[24],packed[25],packed[26],packed[27],packed[28],packed[29],packed[30],packed[31]
+  );
+  return out;
+}
+
+String vcssFormatBasicData(const unsigned char packed[32], const String& insName, int startLine, int step) {
+  if (startLine<0) startLine=0;
+  if (step<1) step=1;
+  String remName;
+  for (size_t i=0; i<insName.size(); i++) {
+    unsigned char c=(unsigned char)insName[i];
+    if (c>=32 && c<127) {
+      remName+=(char)std::toupper(c);
+    }
+  }
+  if (remName.empty()) {
+    remName="VCSS PATCH";
+  }
+  String out;
+  out+=fmt::sprintf("%d REM %s\n",startLine,remName.c_str());
+  out+=fmt::sprintf(
+    "%d DATA %u,%u,%u,%u,%u,%u\n",
+    startLine+step*1,
+    packed[0],packed[1],packed[2],packed[3],packed[4],packed[5]
+  );
+  out+=fmt::sprintf(
+    "%d DATA %u,%u,%u,%u,%u,%u,%u,%u\n",
+    startLine+step*2,
+    packed[6],packed[7],packed[8],packed[9],packed[10],packed[11],packed[12],packed[13]
+  );
+  out+=fmt::sprintf(
+    "%d DATA %u,%u,%u,%u,%u\n",
+    startLine+step*3,
+    packed[14],packed[15],packed[16],packed[17],packed[18]
+  );
+  out+=fmt::sprintf(
+    "%d DATA %u,%u,%u,%u,%u\n",
+    startLine+step*4,
+    packed[19],packed[20],packed[21],packed[22],packed[23]
+  );
+  out+=fmt::sprintf(
+    "%d DATA %u,%u,%u,%u,%u,%u,%u,%u\n",
+    startLine+step*5,
+    packed[24],packed[25],packed[26],packed[27],packed[28],packed[29],packed[30],packed[31]
+  );
+  return out;
+}
+
+bool vcssStrCaseEq(const String& a, const char* b) {
+  size_t i=0;
+  for (; i<a.size() && b[i]; i++) {
+    if (std::tolower((unsigned char)a[i])!=std::tolower((unsigned char)b[i])) {
+      return false;
+    }
+  }
+  return i==a.size() && b[i]=='\0';
+}
+
+bool vcssParsePatchText(const char* text, unsigned char out[32], String& errMsg) {
+  if (text==NULL || !text[0]) {
+    errMsg="Clipboard is empty.";
+    return false;
+  }
+
+  std::vector<String> tokens;
+  bool hasPrefixedHex=false;
+  bool hasUnprefixedHexLetter=false;
+
+  const char* p=text;
+  while (*p) {
+    const char* lineStart=p;
+    while (*p && *p!='\n' && *p!='\r') p++;
+    String line(lineStart,(size_t)(p-lineStart));
+    while (*p=='\n' || *p=='\r') p++;
+
+    // Strip ; and // comments
+    size_t semi=line.find(';');
+    if (semi!=String::npos) line.resize(semi);
+    size_t slash=line.find("//");
+    if (slash!=String::npos) line.resize(slash);
+
+    // Skip leading whitespace
+    size_t idx=0;
+    while (idx<line.size() && std::isspace((unsigned char)line[idx])) idx++;
+    if (idx>=line.size()) continue;
+
+    // Handle BASIC line numbers followed by REM or DATA
+    if (std::isdigit((unsigned char)line[idx])) {
+      size_t numEnd=idx;
+      while (numEnd<line.size() && std::isdigit((unsigned char)line[numEnd])) numEnd++;
+      size_t kwStart=numEnd;
+      while (kwStart<line.size() && std::isspace((unsigned char)line[kwStart])) kwStart++;
+      size_t kwEnd=kwStart;
+      while (kwEnd<line.size() && std::isalpha((unsigned char)line[kwEnd])) kwEnd++;
+      String kw=line.substr(kwStart,kwEnd-kwStart);
+      if (vcssStrCaseEq(kw,"rem")) {
+        continue;
+      }
+      if (vcssStrCaseEq(kw,"data")) {
+        idx=kwEnd;
+      }
+    } else {
+      // Check unnumbered REM
+      size_t kwEnd=idx;
+      while (kwEnd<line.size() && std::isalpha((unsigned char)line[kwEnd])) kwEnd++;
+      String kw=line.substr(idx,kwEnd-idx);
+      if (vcssStrCaseEq(kw,"rem") && (kwEnd>=line.size() || std::isspace((unsigned char)line[kwEnd]))) {
+        continue;
+      }
+    }
+
+    // Skip label prefix ending in ':' (e.g., "saw_lead:")
+    size_t colon=line.find(':',idx);
+    if (colon!=String::npos) {
+      idx=colon+1;
+    }
+
+    // Tokenize remainder on whitespace, commas, brackets, equals
+    while (idx<line.size()) {
+      while (idx<line.size() && (std::isspace((unsigned char)line[idx]) ||
+             line[idx]==',' || line[idx]=='{' || line[idx]=='}' ||
+             line[idx]=='[' || line[idx]==']' || line[idx]=='=')) {
+        idx++;
+      }
+      if (idx>=line.size()) break;
+      size_t tokStart=idx;
+      while (idx<line.size() && !std::isspace((unsigned char)line[idx]) &&
+             line[idx]!=',' && line[idx]!='{' && line[idx]!='}' &&
+             line[idx]!='[' && line[idx]!=']' && line[idx]!='=') {
+        idx++;
+      }
+      String tok=line.substr(tokStart,idx-tokStart);
+      if (tok.empty()) continue;
+
+      // Ignore common assembler / BASIC / C directives
+      if (vcssStrCaseEq(tok,".byte") || vcssStrCaseEq(tok,".byt") ||
+          vcssStrCaseEq(tok,".db") || vcssStrCaseEq(tok,"db") ||
+          vcssStrCaseEq(tok,"fcb") || vcssStrCaseEq(tok,"data") ||
+          vcssStrCaseEq(tok,"const") || vcssStrCaseEq(tok,"unsigned") ||
+          vcssStrCaseEq(tok,"char") || vcssStrCaseEq(tok,"uint8_t")) {
+        continue;
+      }
+
+      if (tok[0]=='$' || (tok.size()>2 && tok[0]=='0' && (tok[1]=='x' || tok[1]=='X'))) {
+        hasPrefixedHex=true;
+        tokens.push_back(tok);
+      } else {
+        bool allHex=true;
+        bool hasAlpha=false;
+        for (size_t i=0; i<tok.size(); i++) {
+          unsigned char c=(unsigned char)tok[i];
+          if (!std::isxdigit(c)) {
+            allHex=false;
+            break;
+          }
+          if (std::isalpha(c)) hasAlpha=true;
+        }
+        if (allHex) {
+          if (hasAlpha) hasUnprefixedHexLetter=true;
+          tokens.push_back(tok);
+        }
+      }
+    }
+  }
+
+  bool assumeRawHex=(!hasPrefixedHex && hasUnprefixedHexLetter);
+  std::vector<unsigned char> parsed;
+  parsed.reserve(tokens.size());
+
+  for (size_t i=0; i<tokens.size(); i++) {
+    const String& tok=tokens[i];
+    const char* numStr=tok.c_str();
+    int base=10;
+    if (tok[0]=='$') {
+      numStr=tok.c_str()+1;
+      base=16;
+    } else if (tok.size()>2 && tok[0]=='0' && (tok[1]=='x' || tok[1]=='X')) {
+      numStr=tok.c_str()+2;
+      base=16;
+    } else if (assumeRawHex) {
+      base=16;
+    }
+    if (!numStr[0]) {
+      errMsg=fmt::sprintf("Invalid token '%s'.",tok.c_str());
+      return false;
+    }
+    char* endPtr=NULL;
+    long val=std::strtol(numStr,&endPtr,base);
+    if (endPtr==numStr || (endPtr && *endPtr!='\0') || val<0 || val>255) {
+      errMsg=fmt::sprintf("Byte out of range or invalid: '%s'.",tok.c_str());
+      return false;
+    }
+    parsed.push_back((unsigned char)val);
+  }
+
+  if (parsed.size()!=32) {
+    errMsg=fmt::sprintf("Found %zu bytes in clipboard (expected exactly 32).",parsed.size());
+    return false;
+  }
+
+  for (int i=0; i<32; i++) {
+    out[i]=parsed[i];
+  }
+  return true;
+}
+
 } // namespace
 
 static void vcssWaveHover(int id, float val, void* u) {
@@ -976,6 +1242,117 @@ void FurnaceGUI::insEditVCSS(DivInstrument* ins) {
     macroList.push_back(FurnaceGUIMacroDesc(_("Phase Reset"),&ins->std.phaseResetMacro,0,1,32,uiColors[GUI_COLOR_MACRO_OTHER],false,NULL,NULL,true));
 
     drawMacros(macroList,macroEditStateMacros,ins);
+    ImGui::EndTabItem();
+  }
+
+  // =========================================================================
+  // Tab 5: Patch / Export
+  // =========================================================================
+  if (ImGui::BeginTabItem(_("Patch / Export"))) {
+    unsigned char packed[32];
+    v.packTimbre(packed);
+
+    static String vcssClipboardStatus;
+    static bool vcssClipboardError=false;
+    static int vcssBasicStartLine=1000;
+    static int vcssBasicStep=10;
+
+    ImGui::SeparatorText(_("Patch Librarian (.fui / raw 32-byte .snd)"));
+    if (ImGui::Button(ICON_FA_FOLDER_OPEN " " "Replace from File (.fui / .snd)...")) {
+      doAction(GUI_ACTION_INS_LIST_OPEN_REPLACE);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_PLUS " " "Import File / Bank...")) {
+      doAction(GUI_ACTION_INS_LIST_OPEN);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(_("Imports a .fui instrument, a single 32-byte .snd patch, or a multi-patch .snd bank (multiple of 32 bytes)."));
+    }
+
+    if (ImGui::Button(ICON_FA_FLOPPY_O " " "Save .fui (Full Instrument)...")) {
+      doAction(GUI_ACTION_INS_LIST_SAVE);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_FLOPPY_O " " "Save Raw 32B .snd...")) {
+      openFileDialog(GUI_FILE_INS_SAVE_VCSS);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(_("Writes the exact 32-byte VCSS hardware timbre register block ($80-$9F format)."));
+    }
+
+    ImGui::Spacing();
+    ImGui::SeparatorText(_("Clipboard Import / Hex (32 Hardware Bytes)"));
+    if (ImGui::Button(ICON_FA_CLIPBOARD " " "Paste 32 Bytes from Clipboard")) {
+      char* clipText=SDL_GetClipboardText();
+      unsigned char imported[32];
+      String err;
+      if (vcssParsePatchText(clipText,imported,err)) {
+        v.unpackTimbre(imported);
+        PARAMETER
+        vcssClipboardStatus=_("Imported 32 hardware register bytes from clipboard.");
+        vcssClipboardError=false;
+      } else {
+        vcssClipboardStatus=err;
+        vcssClipboardError=true;
+      }
+      if (clipText!=NULL) {
+        SDL_free(clipText);
+      }
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(_("Parses 32 bytes from ca65 .byte tables ($xx), BASIC DATA lines, C arrays (0xXX), or raw hex dumps."));
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_FILES_O " " "Copy Hex")) {
+      String hexText=vcssFormatHex(packed);
+      SDL_SetClipboardText(hexText.c_str());
+      vcssClipboardStatus=_("Copied 32 hex bytes to clipboard.");
+      vcssClipboardError=false;
+    }
+    if (!vcssClipboardStatus.empty()) {
+      if (vcssClipboardError) {
+        ImGui::TextColored(uiColors[GUI_COLOR_LOGLEVEL_ERROR],"%s",vcssClipboardStatus.c_str());
+      } else {
+        ImGui::TextColored(uiColors[GUI_COLOR_MACRO_VOLUME],"%s",vcssClipboardStatus.c_str());
+      }
+    }
+
+    ImGui::Spacing();
+    ImGui::SeparatorText(_("ca65 Assembly (.byte Table)"));
+    String ca65Text=vcssFormatCa65(packed,ins->name);
+    if (ImGui::Button(ICON_FA_FILES_O " " "Copy ca65")) {
+      SDL_SetClipboardText(ca65Text.c_str());
+      vcssClipboardStatus=_("Copied ca65 .byte table to clipboard.");
+      vcssClipboardError=false;
+    }
+    ImGui::PushFont(patFont);
+    ImGui::InputTextMultiline("##VCSSCa65",&ca65Text,ImVec2(-FLT_MIN,116.0f*dpiScale),ImGuiInputTextFlags_ReadOnly);
+    ImGui::PopFont();
+
+    ImGui::Spacing();
+    ImGui::SeparatorText(_("Astra 83 BASIC (DATA Statements)"));
+    if (ImGui::Button(ICON_FA_FILES_O " " "Copy BASIC DATA")) {
+      String basicText=vcssFormatBasicData(packed,ins->name,vcssBasicStartLine,vcssBasicStep);
+      SDL_SetClipboardText(basicText.c_str());
+      vcssClipboardStatus=_("Copied BASIC DATA statements to clipboard.");
+      vcssClipboardError=false;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90.0f*dpiScale);
+    ImGui::InputInt(_("Start Line##VCSSBasicStart"),&vcssBasicStartLine,100,1000);
+    if (vcssBasicStartLine<0) vcssBasicStartLine=0;
+    if (vcssBasicStartLine>60000) vcssBasicStartLine=60000;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(70.0f*dpiScale);
+    ImGui::InputInt(_("Step##VCSSBasicStep"),&vcssBasicStep,1,10);
+    if (vcssBasicStep<1) vcssBasicStep=1;
+    if (vcssBasicStep>100) vcssBasicStep=100;
+
+    String basicText=vcssFormatBasicData(packed,ins->name,vcssBasicStartLine,vcssBasicStep);
+    ImGui::PushFont(patFont);
+    ImGui::InputTextMultiline("##VCSSBasic",&basicText,ImVec2(-FLT_MIN,116.0f*dpiScale),ImGuiInputTextFlags_ReadOnly);
+    ImGui::PopFont();
+
     ImGui::EndTabItem();
   }
 }

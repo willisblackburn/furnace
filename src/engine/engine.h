@@ -1115,6 +1115,7 @@ class DivEngine {
   void loadFF(SafeReader& reader, std::vector<DivInstrument*>& ret, String& stripPath);
   void loadWOPL(SafeReader& reader, std::vector<DivInstrument*>& ret, String& stripPath);
   void loadWOPN(SafeReader& reader, std::vector<DivInstrument*>& ret, String& stripPath);
+  void loadVCSS(SafeReader& reader, std::vector<DivInstrument*>& ret, String& stripPath);
 
   /**
    * these functions load sample banks.

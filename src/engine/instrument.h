@@ -1411,5 +1411,12 @@ struct DivInstrument: DivInstrumentPOD {
    * @return whether it was successful.
    */
   bool saveDMP(const char* path);
+
+  /**
+   * save this instrument to a raw 32-byte VCSS timbre file (.snd).
+   * @param path file path.
+   * @return whether it was successful.
+   */
+  bool saveVCSS(const char* path);
 };
 #endif

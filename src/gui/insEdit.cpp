@@ -183,6 +183,11 @@ void FurnaceGUI::drawInsEdit() {
           ImGui::SetTooltip(_("Save (right click for options)"));
         }
         if (ImGui::BeginPopupContextItem("InsSaveFormats",ImGuiMouseButton_Right)) {
+          if (ins->type==DIV_INS_VCSS) {
+            if (ImGui::MenuItem(_("save as .snd (raw 32 bytes)..."))) {
+              openFileDialog(GUI_FILE_INS_SAVE_VCSS);
+            }
+          }
           if (ImGui::MenuItem(_("save as .dmp..."))) {
             doAction(GUI_ACTION_INS_LIST_SAVE_DMP);
           }

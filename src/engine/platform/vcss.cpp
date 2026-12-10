@@ -523,12 +523,18 @@ int DivPlatformVCSS::dispatch(DivCommand c) {
       break;
     }
     case DIV_CMD_NOTE_OFF:
-    case DIV_CMD_NOTE_OFF_ENV:
       chan[c.chan].active=false;
       chan[c.chan].keyOff=true;
       chan[c.chan].pendingNoteOn=false;
       chan[c.chan].pendingNoteOff=true;
       chan[c.chan].macroInit(NULL);
+      break;
+    case DIV_CMD_NOTE_OFF_ENV:
+      chan[c.chan].active=false;
+      chan[c.chan].keyOff=true;
+      chan[c.chan].pendingNoteOn=false;
+      chan[c.chan].pendingNoteOff=true;
+      chan[c.chan].std.release();
       break;
     case DIV_CMD_ENV_RELEASE:
       chan[c.chan].std.release();

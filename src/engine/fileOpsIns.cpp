@@ -41,6 +41,7 @@ enum DivInsFormats {
   DIV_INSFORMAT_WOPL,
   DIV_INSFORMAT_WOPN,
   DIV_INSFORMAT_FF,
+  DIV_INSFORMAT_VCSS,
 };
 
 // Reused patch data structures
@@ -1871,6 +1872,39 @@ void DivEngine::loadWOPN(SafeReader& reader, std::vector<DivInstrument*>& ret, S
   }
 }
 
+void DivEngine::loadVCSS(SafeReader& reader, std::vector<DivInstrument*>& ret, String& stripPath) {
+  reader.seek(0,SEEK_SET);
+  size_t size=reader.size();
+  if (size<32 || (size%32)!=0) {
+    lastError=fmt::sprintf("invalid VCSS patch size (%zu bytes; must be a positive multiple of 32 bytes)",size);
+    logE("VCSS patch size error: %zu bytes",size);
+    reader.seek(size,SEEK_SET);
+    return;
+  }
+
+  size_t count=size/32;
+  for (size_t i=0; i<count; i++) {
+    unsigned char packed[32];
+    try {
+      reader.read(packed,32);
+    } catch (EndOfFileException& e) {
+      lastError="premature end of VCSS patch file";
+      logE("premature end of VCSS patch file at patch %zu",i);
+      return;
+    }
+
+    DivInstrument* ins=new DivInstrument;
+    ins->type=DIV_INS_VCSS;
+    ins->vcss.unpackTimbre(packed);
+    if (count==1) {
+      ins->name=stripPath;
+    } else {
+      ins->name=fmt::sprintf("%s #%zu",stripPath,i+1);
+    }
+    ret.push_back(ins);
+  }
+}
+
 std::vector<DivInstrument*> DivEngine::instrumentFromFile(const char* path, bool loadAssets, bool readInsName) {
   std::vector<DivInstrument*> ret;
   warnings="";
@@ -2042,6 +2076,8 @@ std::vector<DivInstrument*> DivEngine::instrumentFromFile(const char* path, bool
         format=DIV_INSFORMAT_WOPL;
       } else if (extS==".wopn") {
         format=DIV_INSFORMAT_WOPN;
+      } else if (extS==".snd") {
+        format=DIV_INSFORMAT_VCSS;
       } else {
         // unknown format
         lastError="unknown instrument format";
@@ -2099,6 +2135,9 @@ std::vector<DivInstrument*> DivEngine::instrumentFromFile(const char* path, bool
         break;
       case DIV_INSFORMAT_WOPN:
         loadWOPN(reader,ret,stripPath);
+        break;
+      case DIV_INSFORMAT_VCSS:
+        loadVCSS(reader,ret,stripPath);
         break;
     }
 

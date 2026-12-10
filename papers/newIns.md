@@ -134,6 +134,7 @@ the following instrument types are available:
 - 65: µPD1771C
 - 66: SID3
 - 67: Klattsch
+- 68: VCSS
 
 the following feature codes are recognized:
 
@@ -166,6 +167,7 @@ the following feature codes are recognized:
 - `S2`: SID2 ins data
 - `S3`: SID3 ins data
 - `KT`: Klattsch voice profile
+- `VC`: VCSS ins data
 - `EN`: end of features
   - if you find this feature code, stop reading the instrument.
   - it will usually appear only when there are sample/wave lists.
@@ -870,4 +872,21 @@ size | description
   1  | gain (`00`: bank value; otherwise value/16; default `38`)
   1  | formant bandwidth scale (`00`: neutral; otherwise value/64)
   1  | formant shift (`00`: neutral; otherwise value/64)
+```
+
+# VCSS data (VC)
+
+```
+size | description
+-----|------------------------------------
+ 32  | packed VCSS hardware timbre registers (+0..+31, identical to hardware $80-$9F layout)
+  1  | timbre slot allocation (`-1`/`0xFF`: auto; `0`-`3`: pinned hardware timbre slot)
+  1  | default note velocity (`1`-`127`)
+  1  | global LFO initialization flags
+     | - bit 0: initialize Global LFO 1 on note-on
+     | - bit 1: initialize Global LFO 2 on note-on
+     | - bits 2-3: Global LFO 1 waveform (`0`: Sine, `1`: Triangle, `2`: Sawtooth, `3`: Square)
+     | - bits 4-5: Global LFO 2 waveform (`0`: Sine, `1`: Triangle, `2`: Sawtooth, `3`: Square)
+  2  | Global LFO 1 rate (16-bit unsigned, little-endian)
+  2  | Global LFO 2 rate (16-bit unsigned, little-endian)
 ```
