@@ -19,12 +19,16 @@
 
 #include "vcss.h"
 #include "../engine.h"
+#include <cmath>
 #include <cstring>
 
-// VCSS linear UQ-4.20 note register: round(f / 192000 * 1048576)
-// DivPitchTable offsets dispatch notes by +60 (+5 octaves), so divider is 1048576 / 32 = 32768.
+// VCSS ULQ4.12 log-pitch note register:
+//   f_Hz = (192000 / 2^20) * 2^(P / 4096)
+//   P = round(4096 * (log2(tuning * 1048576 / 192000) + (note - 117) / 12))
+// where note = 117 is A-4 (dispatch note offset +60).
 #define VCSS_INTERNAL_CLOCK 192000
-#define CHIP_FREQBASE 32768
+#define VCSS_DEFAULT_LFO1_RATE 0xAC57 // ~5.0 Hz (ULQ4.12)
+#define VCSS_DEFAULT_LFO2_RATE 0x7730 // ~0.5 Hz (ULQ4.12)
 
 const char* regCheatSheetVCSS[]={
   "MasterL", "00",
@@ -159,6 +163,31 @@ void DivPlatformVCSS::updateVoiceStyle(int ch) {
     (chan[ch].timbreSlot&vcss::VOICE_TIMBRE_MASK)
   );
   rWriteVoice(static_cast<uint8_t>(ch),vcss::VOICE_TIMBRE_STYLE_OFFSET,style);
+}
+
+int DivPlatformVCSS::calcVcssBaseFreq(int note) const {
+  if (note&DIV_NOTE_RAW_FLAG) {
+    return note&(~DIV_NOTE_RAW_FLAG);
+  }
+  if (parent->song.compatFlags.linearPitch) {
+    return note<<7;
+  }
+  return static_cast<int>(std::lround(logPitchAtA4+((double)(note-117)*(4096.0/12.0))));
+}
+
+int DivPlatformVCSS::calcVcssFreq(int ch) const {
+  if (chan[ch].rawFreq) {
+    return CLAMP(chan[ch].baseFreq+chan[ch].pitch2,0,0xffff);
+  }
+  if (!parent->song.compatFlags.linearPitch) {
+    return CLAMP(chan[ch].baseFreq+chan[ch].pitch+chan[ch].pitch2,1,0xffff);
+  }
+  int linearBase=chan[ch].fixedArp
+    ?(chan[ch].baseNoteOverride<<7)
+    :(chan[ch].baseFreq+(chan[ch].arpOff<<7));
+  double noteSemitones=(double)(linearBase+chan[ch].pitch+chan[ch].pitch2)/128.0;
+  int logPitch=static_cast<int>(std::lround(logPitchAtA4+((noteSemitones-117.0)*(4096.0/12.0))));
+  return CLAMP(logPitch,1,0xffff);
 }
 
 int DivPlatformVCSS::allocateTimbreSlot(int ch, const DivInstrumentVCSS& v) {
@@ -303,7 +332,9 @@ void DivPlatformVCSS::tick(bool sysTick) {
       chan[i].handleArp();
     } else if (chan[i].std.arp.had) {
       if (!chan[i].inPorta) {
-        chan[i].baseFreq=chan[i].calcBaseFreq(parent->calcArp(chan[i].note,chan[i].std.arp.val));
+        int arpNote=parent->calcArp(chan[i].note,chan[i].std.arp.val);
+        chan[i].rawFreq=(arpNote&DIV_NOTE_RAW_FLAG)!=0;
+        chan[i].baseFreq=calcVcssBaseFreq(arpNote);
       }
       chan[i].freqChanged=true;
     }
@@ -470,9 +501,7 @@ void DivPlatformVCSS::tick(bool sysTick) {
     }
 
     if (chan[i].freqChanged || chan[i].pendingNoteOn || chan[i].pendingLegato) {
-      chan[i].freq=chan[i].calcFreq();
-      if (chan[i].freq<0) chan[i].freq=0;
-      if (chan[i].freq>0xffff) chan[i].freq=0xffff;
+      chan[i].freq=calcVcssFreq(i);
       rWriteVoice(static_cast<uint8_t>(i),vcss::VOICE_PITCH_OFFSET,static_cast<uint16_t>(chan[i].freq));
       chan[i].freqChanged=false;
 
@@ -505,7 +534,8 @@ int DivPlatformVCSS::dispatch(DivCommand c) {
     case DIV_CMD_NOTE_ON: {
       DivInstrument* ins=parent->getIns(chan[c.chan].ins,DIV_INS_VCSS);
       if (c.value!=DIV_NOTE_NULL) {
-        chan[c.chan].baseFreq=chan[c.chan].calcBaseFreq(c.value);
+        chan[c.chan].rawFreq=(c.value&DIV_NOTE_RAW_FLAG)!=0;
+        chan[c.chan].baseFreq=calcVcssBaseFreq(c.value);
         chan[c.chan].freqChanged=true;
         chan[c.chan].note=c.value;
       }
@@ -568,7 +598,7 @@ int DivPlatformVCSS::dispatch(DivCommand c) {
       chan[c.chan].freqChanged=true;
       break;
     case DIV_CMD_NOTE_PORTA: {
-      int destFreq=chan[c.chan].calcBaseFreq(c.value2);
+      int destFreq=calcVcssBaseFreq(c.value2);
       bool return2=false;
       if (destFreq>chan[c.chan].baseFreq) {
         chan[c.chan].baseFreq+=c.value;
@@ -590,12 +620,15 @@ int DivPlatformVCSS::dispatch(DivCommand c) {
       }
       break;
     }
-    case DIV_CMD_LEGATO:
-      chan[c.chan].baseFreq=chan[c.chan].calcBaseFreq(c.value+((HACKY_LEGATO_MESS)?(chan[c.chan].std.arp.val):(0)));
+    case DIV_CMD_LEGATO: {
+      int legNote=c.value+((HACKY_LEGATO_MESS)?(chan[c.chan].std.arp.val):(0));
+      chan[c.chan].rawFreq=(legNote&DIV_NOTE_RAW_FLAG)!=0;
+      chan[c.chan].baseFreq=calcVcssBaseFreq(legNote);
       chan[c.chan].freqChanged=true;
       chan[c.chan].note=c.value;
       chan[c.chan].pendingLegato=true;
       break;
+    }
     case DIV_CMD_PRE_PORTA:
       if (chan[c.chan].active && c.value2) {
         if (parent->song.compatFlags.resetMacroOnPorta) chan[c.chan].macroInit(parent->getIns(chan[c.chan].ins,DIV_INS_VCSS));
@@ -742,7 +775,8 @@ void DivPlatformVCSS::notifyInsDeletion(void* ins) {
 }
 
 void DivPlatformVCSS::notifyPitchTable(int sample) {
-  pitchTable.init(parent->song.tuning,chipClock,CHIP_FREQBASE,0xffff,false,parent->song.compatFlags.linearPitch);
+  double tuning=(parent->song.tuning>0.0f)?static_cast<double>(parent->song.tuning):440.0;
+  logPitchAtA4=4096.0*std::log2(tuning*1048576.0/static_cast<double>(VCSS_INTERNAL_CLOCK));
 }
 
 unsigned int DivPlatformVCSS::getMaxFreq(int ch) {
@@ -785,9 +819,9 @@ void DivPlatformVCSS::setFlags(const DivConfig& flags) {
   cfgMasterLeft=static_cast<unsigned char>(CLAMP(flags.getInt("masterLeft",vcss::LEVEL_UNITY),0,vcss::MIXER_LEVEL_MAX));
   cfgMasterRight=static_cast<unsigned char>(CLAMP(flags.getInt("masterRight",vcss::LEVEL_UNITY),0,vcss::MIXER_LEVEL_MAX));
   cfgLfo1Wave=static_cast<unsigned char>(flags.getInt("lfo1Wave",vcss::WAVE_TRIANGLE)&vcss::LFO_WAVE_MASK);
-  cfgLfo1Rate=static_cast<unsigned short>(CLAMP(flags.getInt("lfo1Rate",0x0400),0,0xffff));
+  cfgLfo1Rate=static_cast<unsigned short>(CLAMP(flags.getInt("lfo1Rate",VCSS_DEFAULT_LFO1_RATE),0,0xffff));
   cfgLfo2Wave=static_cast<unsigned char>(flags.getInt("lfo2Wave",vcss::WAVE_SINE)&vcss::LFO_WAVE_MASK);
-  cfgLfo2Rate=static_cast<unsigned short>(CLAMP(flags.getInt("lfo2Rate",0x00D0),0,0xffff));
+  cfgLfo2Rate=static_cast<unsigned short>(CLAMP(flags.getInt("lfo2Rate",VCSS_DEFAULT_LFO2_RATE),0,0xffff));
   cfgModCtrl[0]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl1",0),-128,127));
   cfgModCtrl[1]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl2",0),-128,127));
   cfgModCtrl[2]=static_cast<signed char>(CLAMP(flags.getInt("modCtrl3",0),-128,127));
@@ -811,7 +845,6 @@ void DivPlatformVCSS::reset() {
   for (int i=0; i<vcss::NUM_VOICES; i++) {
     chan[i]=DivPlatformVCSS::Channel(parent->song.compatFlags.linearPitch);
     chan[i].std.setEngine(parent);
-    chan[i].pitchTable=&pitchTable;
     chan[i].vol=vcss::LEVEL_UNITY;
     chan[i].outVol=vcss::LEVEL_UNITY;
   }

@@ -71,7 +71,7 @@ class DivPlatformVCSS: public DivDispatch {
   Channel chan[vcss::NUM_VOICES];
   DivDispatchOscBuffer* oscBuf[vcss::NUM_VOICES];
   bool isMuted[vcss::NUM_VOICES];
-  DivPitchTable pitchTable;
+  double logPitchAtA4;
 
   VcssSynthesizer synth;
   unsigned char regPool[vcss::REG_COUNT];
@@ -102,6 +102,8 @@ class DivPlatformVCSS: public DivDispatch {
 
   void updateVoiceLevels(int ch);
   void updateVoiceStyle(int ch);
+  int calcVcssBaseFreq(int note) const;
+  int calcVcssFreq(int ch) const;
   int allocateTimbreSlot(int ch, const DivInstrumentVCSS& v);
   void applyInstrument(int ch, DivInstrument* ins);
 

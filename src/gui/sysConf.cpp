@@ -2692,9 +2692,9 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       int masterLeft=flags.getInt("masterLeft",vcss::LEVEL_UNITY);
       int masterRight=flags.getInt("masterRight",vcss::LEVEL_UNITY);
       int lfo1Wave=flags.getInt("lfo1Wave",vcss::WAVE_TRIANGLE);
-      int lfo1Rate=flags.getInt("lfo1Rate",0x0400);
+      int lfo1Rate=flags.getInt("lfo1Rate",0xAC57);
       int lfo2Wave=flags.getInt("lfo2Wave",vcss::WAVE_SINE);
-      int lfo2Rate=flags.getInt("lfo2Rate",0x00D0);
+      int lfo2Rate=flags.getInt("lfo2Rate",0x7730);
       int modCtrl[4]={
         flags.getInt("modCtrl1",0),
         flags.getInt("modCtrl2",0),

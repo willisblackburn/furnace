@@ -1077,12 +1077,12 @@ struct DivInstrumentVCSS {
   // Oscillator 1 & EG 1
   unsigned char osc1Wave;    // 0..3 built-in (Sine, Tri, Saw, Square)
   unsigned char osc1Shape;   // 0..15
-  unsigned char osc1Attack;  // 0..63 (UF4.2)
-  unsigned char osc1Decay;   // 0..63 (UF4.2)
-  unsigned char osc1Sustain; // 0..63 (DUF4.3+8)
+  unsigned char osc1Attack;  // 0..63 (ULQ4.2)
+  unsigned char osc1Decay;   // 0..63 (ULQ4.2)
+  unsigned char osc1Sustain; // 0..63 (ULQ4.3+8)
   unsigned char osc1EgMode;  // 0..3 (Gated, One-Shot Rel, Auto-Rel, One-Shot Cut)
-  unsigned char osc1Release; // 0..63 (UF4.2)
-  unsigned char osc1Level;   // 0..63 (DUF4.3+8)
+  unsigned char osc1Release; // 0..63 (ULQ4.2)
+  unsigned char osc1Level;   // 0..63 (ULQ4.3+8)
   unsigned char osc1Mode;    // 0..3 (Sync, One-shot, Random, Free run)
 
   // Oscillator 2 & EG 2
@@ -1192,8 +1192,8 @@ struct DivInstrumentVCSS {
     initLfo2(false),
     lfo1Wave(1),
     lfo2Wave(0),
-    lfo1Rate(0x0400),
-    lfo2Rate(0x00D0) {}
+    lfo1Rate(0xAC57),
+    lfo2Rate(0x7730) {}
 };
 
 struct DivInstrumentPOD {

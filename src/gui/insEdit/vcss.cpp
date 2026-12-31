@@ -22,7 +22,7 @@
 #include "IconsFontAwesome4.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include "vcss_control_latch.h"
-#include "vcss_float_to_fixed.h"
+#include "vcss_log_to_linear.h"
 #include "vcss_registers.h"
 #include <cctype>
 #include <cmath>
@@ -142,22 +142,20 @@ const char* vcssTimbreSlotNames[5]={
 
 double vcssAttackTimeMs(unsigned char rate) {
   rate&=0x3F;
-  uint32_t rateExp=(rate>>2)&0xFu;
-  double sig=16.0+((rate&0x3)<<2);
-  // Octaves 0..1: 0x1000000 units at shift (rateExp + 6)
-  double samples=(double)0x1000000u/(sig*std::ldexp(1.0,(int)(rateExp+6)));
-  // Octaves 2..7: 0x0800000 units each at shift (rateExp + (7 - oct))
+  double stepBase=(double)VcssLogToLinear<4,2,0,22,4,2,false,true>::convert(rate);
+  // Octaves 0..1: 0x1000000 units at attack_shift = 6
+  double samples=(double)0x1000000u/(stepBase*64.0);
+  // Octaves 2..7: 0x0800000 units each at attack_shift = (7 - oct)
   for (int oct=2; oct<=7; oct++) {
-    samples+=(double)0x0800000u/(sig*std::ldexp(1.0,(int)(rateExp+(7-oct))));
+    samples+=(double)0x0800000u/(stepBase*std::ldexp(1.0,7-oct));
   }
   return (samples/48000.0)*1000.0;
 }
 
 double vcssDecayReleaseTimeMs(unsigned char rate) {
   rate&=0x3F;
-  uint32_t rateExp=(rate>>2)&0xFu;
-  double sig=16.0+((rate&0x3)<<2);
-  double step=sig*std::ldexp(1.0,(int)(rateExp+2));
+  double stepBase=(double)VcssLogToLinear<4,2,0,22,4,2,false,true>::convert(rate);
+  double step=stepBase*4.0; // attack_shift = 2
   double samples=(double)0x4000000u/step;
   return (samples/48000.0)*1000.0;
 }
@@ -174,9 +172,9 @@ String formatTimeMs(double ms) {
 double vcssLevelGain(unsigned char raw6) {
   uint8_t latched=VcssControlLatch::latch_level6(raw6);
   if (latched==0) return 0.0;
-  // DUF4.3+8: 64 = 1.0x, 8 steps per octave (6.02 dB)
-  uint32_t fixed=VcssFloatToFixed<4,3,8,15,14,true>::convert(latched);
-  return (double)fixed/16384.0;
+  // ULQ4.3+8 -> UQ1.10 (1024 = 1.0x), 8 steps per octave (6.02 dB)
+  uint32_t fixed=(VcssLogToLinear<4,7,8,19,14,2,true,true>::convert((uint32_t)latched<<4)>>4)&0x7FFu;
+  return (double)fixed/1024.0;
 }
 
 String formatLevelDb(unsigned char raw6) {
@@ -189,8 +187,9 @@ String formatLevelDb(unsigned char raw6) {
 double vcssDriveGain(unsigned char raw7) {
   uint8_t latched=VcssControlLatch::latch_drive7(raw7);
   if (latched==0) return 0.0;
-  uint32_t fixed=VcssFloatToFixed<4,3,8,16,12,true>::convert(latched);
-  return (double)fixed/4096.0;
+  // ULQ4.3+8 -> UQ5.8 (256 = 1.0x, 4096 = 16.0x)
+  uint32_t fixed=(VcssLogToLinear<4,7,8,19,14,2,true,true>::convert((uint32_t)latched<<4)>>6)&0x1FFFu;
+  return (double)fixed/256.0;
 }
 
 String formatDrive(unsigned char raw7) {
@@ -201,8 +200,8 @@ String formatDrive(unsigned char raw7) {
 }
 
 double vcssCutoffHz(unsigned char cutoff) {
-  uint32_t aRaw=VcssFloatToFixed<3,5,8,13,13,true>::convert(cutoff);
-  double aNorm=(double)((aRaw>>2)&0x7FFu)/2048.0;
+  uint32_t aVal=VcssLogToLinear<3,5,8,11,11,2,true,true>::convert(cutoff)&0x7FFu;
+  double aNorm=(double)aVal/2048.0;
   double half=aNorm*0.5;
   if (half>0.9999) half=0.9999;
   return (192000.0/3.14159265358979323846)*std::asin(half);
@@ -219,15 +218,15 @@ String formatCutoff(unsigned char cutoff) {
 double vcssFmCycles(unsigned char raw) {
   uint16_t latched=VcssControlLatch::latch_depth8(raw);
   if (latched==0) return 0.0;
-  uint32_t fixed=VcssFloatToFixed<4,5,6,16,13,true>::convert(latched);
-  return (double)fixed/8192.0;
+  uint32_t fixed=(VcssLogToLinear<4,7,8,19,14,2,true,true>::convert((uint32_t)latched<<2)>>1)&0x3FFFu;
+  return (double)fixed/2048.0;
 }
 
 double vcssFbCycles(unsigned char raw) {
   uint16_t latched=VcssControlLatch::latch_depth8(raw);
   if (latched==0) return 0.0;
-  uint32_t fixed=VcssFloatToFixed<4,5,7,16,14,true>::convert(latched);
-  return (double)fixed/16384.0;
+  uint32_t fixed=(VcssLogToLinear<4,7,8,19,14,2,true,true>::convert((uint32_t)latched<<2)>>1)&0x3FFFu;
+  return (double)fixed/4096.0;
 }
 
 double vcssModDepthNormalized(signed char d) {
@@ -240,7 +239,9 @@ double vcssModDepthNormalized(signed char d) {
 }
 
 double vcssLfoHz(unsigned short rate) {
-  return (double)rate*48000.0/16777216.0;
+  uint32_t rateLin=VcssLogToLinear<4,12,0,24,6,4,true,true>::convert(rate);
+  uint32_t phaseStep=(rateLin>>4)>>2;
+  return (double)phaseStep*48000.0/16777216.0;
 }
 
 // Interactive draggable visual ADSR envelope editor
@@ -513,7 +514,8 @@ void drawVcssFilterPreview(
   double fc=vcssCutoffHz(cutoff);
   double logMin=std::log10(20.0);
   double logMax=std::log10(20000.0);
-  double q=0.55+((double)resonance/255.0)*7.5;
+  double d=MAX(0.08,2.0-(double)resonance/128.0);
+  double q=1.0/d;
   int stages=(stage==0)?1:2;
 
   const int N=64;
